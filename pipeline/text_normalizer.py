@@ -255,10 +255,9 @@ BASE_TECHNICAL_DICTIONARY: Dict[str, str] = {
     "Pull Request": "پول ریکوئست",
     "Issue": "ایشو",
 
-    # Media & Platforms
-    # «پادکَست» (fatha on ک) = podkast; plain پادکست/پادکاست is misread as padkost.
-    "podcast": "پادکَست",
-    "podcasts": "پادکَست‌ها",
+    # Media & Platforms — spoken via English TTS segment (see mark_english_loanwords)
+    "podcast": "⟦EN:podcast⟧",
+    "podcasts": "⟦EN:podcasts⟧",
     "blog": "بلاگ",
     "post": "پست",
 
@@ -366,11 +365,19 @@ def _save_persistent_cache():
 # Load cache on module import
 _load_persistent_cache()
 
-# Brand / quality overrides that must always win over a polluted auto-learn cache.
-# Spoken brand form for TTS engines (Piper misreads unvocalized «نولی»).
-KNOWLY_SPOKEN = "نُولی"
-# Fatha on ک → podkast (not padkost). Confirmed preferred spoken form.
-PODCAST_SPOKEN = "پادکَست"
+# English loanwords Piper cannot pronounce — emit markers for hybrid EN TTS segments.
+# Format: ⟦EN:english word⟧  (stripped from Latin purge; synthesized with en voice)
+# Note: markers use U+27E6/U+27E7 (⟦ ⟧), not ASCII brackets — never use [^\]] here.
+EN_SPEAK_MARKER_RE = re.compile(r"⟦EN:([^⟧]+)⟧")
+
+
+def en_speak_marker(english: str) -> str:
+    return f"⟦EN:{english.strip()}⟧"
+
+
+KNOWLY_SPOKEN = en_speak_marker("Knowly")
+PODCAST_SPOKEN = en_speak_marker("podcast")
+PODCASTS_SPOKEN = en_speak_marker("podcasts")
 
 _DICTIONARY_OVERRIDES: Dict[str, str] = {
     "Knowly": KNOWLY_SPOKEN,
@@ -635,13 +642,25 @@ def _replace_fa_stem(text: str, stem: str, replacement: str) -> str:
 
 # Stems that TTS engines systematically misread (Piper/eSpeak/FaridNeural).
 # Applied longest-conflict-first via ordered list; morphology covers ها/های/هایی/ی.
+def mark_english_loanwords(text: str) -> str:
+    """
+    Replace FA spellings of English loan brands/words with EN speak markers.
+    Hybrid TTS synthesizes these with an English voice (podcast, Knowly, …).
+    """
+    # Plurals first
+    text = re.sub(
+        r"پادک[اَ]?ست\u200c?ها(?:یی|ی)?",
+        PODCASTS_SPOKEN,
+        text,
+    )
+    text = re.sub(r"پادک[اَ]?ست", PODCAST_SPOKEN, text)
+    text = re.sub(r"پاد\s+کاست", PODCAST_SPOKEN, text)
+    # Brand (with/without damme, polluted cache form)
+    text = re.sub(r"نُولی|ناولی|نولی", KNOWLY_SPOKEN, text)
+    return text
+
+
 PERSIAN_TTS_STEM_FIXES = [
-    # Brand Knowly: unvocalized «نولی» is misread by Piper
-    ("نولی", KNOWLY_SPOKEN),
-    ("ناولی", KNOWLY_SPOKEN),  # polluted-cache leftover
-    # پادکست/پادکاست → «پادکَست» (podkast; Piper padkost fix)
-    ("پادکاست", PODCAST_SPOKEN),
-    ("پادکست", PODCAST_SPOKEN),
     # سرور -> sarvar (master); vocalize server reading
     ("سرور", "سِروِر"),
     # دواپس / دوآپس misread without kasra
@@ -713,6 +732,7 @@ def normalize_persian_homographs(text: str) -> str:
     - Preserve number ninety («نود و نه»، «پی نود»، «نود درصد»).
     - Rewrite cluster-node «نود/نودها/نودهای/نودهایی» → «گره…» (TTS otherwise says navad).
     - Cover ZWNJ and non-ZWNJ plurals via stem+suffix morphology.
+    - Mark English loanwords (podcast, Knowly) for hybrid EN voice segments.
     """
     text, ninety_slots = _protect_ninety_number(text)
 
@@ -723,7 +743,48 @@ def normalize_persian_homographs(text: str) -> str:
     text = _replace_fa_stem(text, "نود", "گره")
 
     text = _restore_ninety_number(text, ninety_slots)
+    text = mark_english_loanwords(text)
     return text
+
+
+def protect_en_speak_markers(text: str):
+    """Temporarily mask ⟦EN:…⟧ so Latin-stripping steps cannot destroy them.
+
+    Placeholders must contain no Latin letters — step 4 purges/transliterates A–Z.
+    """
+    slots: List[str] = []
+
+    def _mask(m: re.Match) -> str:
+        slots.append(m.group(0))
+        return f"٪٪نشان{len(slots) - 1}٪٪"
+
+    return EN_SPEAK_MARKER_RE.sub(_mask, text), slots
+
+
+def restore_en_speak_markers(text: str, slots: List[str]) -> str:
+    for idx, value in enumerate(slots):
+        text = text.replace(f"٪٪نشان{idx}٪٪", value)
+    return text
+
+
+def split_hybrid_speech_segments(script: str) -> List[tuple]:
+    """
+    Split a normalized FA script into [(lang, text), ...] where lang is 'fa' or 'en'.
+    EN segments come from ⟦EN:word⟧ markers.
+    """
+    if not script:
+        return []
+    parts = re.split(r"(⟦EN:[^⟧]+⟧)", script)
+    segments: List[tuple] = []
+    for part in parts:
+        if not part or not part.strip():
+            continue
+        m = re.fullmatch(r"⟦EN:([^⟧]+)⟧", part.strip())
+        if m:
+            segments.append(("en", m.group(1).strip()))
+        else:
+            segments.append(("fa", part))
+    return segments
 
 def _transliterate_unmapped_english_with_llm(words: List[str]) -> Dict[str, str]:
     """Call LLM to get phonetic Persian transliteration for novel English words."""
@@ -822,10 +883,12 @@ def normalize_mixed_persian_english_text(
     text = re.sub(r'```[\s\S]*?```', '', text)
     text = re.sub(r'`[^`]*`', '', text)
     text = re.sub(r'\[([^\]]+)\]\([^\)]+\)', r'\1', text)
-    # Brand site spoken form (before generic URL stripping)
+    # Brand site spoken form (before generic URL stripping).
+    # Use plain «نولی» here — mark_english_loanwords later emits ⟦EN:Knowly⟧.
+    # Do NOT inject markers early: the tech dictionary would nest-replace inside them.
     text = re.sub(
         r'(?:https?://)?(?:www\.)?blog\.knowly\.ir\b',
-        f' وب‌سایت بلاگ {KNOWLY_SPOKEN} ',
+        ' وب‌سایت بلاگ نولی ',
         text,
         flags=re.IGNORECASE,
     )
@@ -852,7 +915,10 @@ def normalize_mixed_persian_english_text(
     # Step 3: Normalize Numbers, Versions, and Units
     text = normalize_numbers_versions_and_units(text)
 
-    # Step 4: Convert ALL remaining English to Persian phonetics (never leave Latin for Piper)
+    # Protect ⟦EN:…⟧ markers before Latin purge/transliteration
+    text, en_speak_slots = protect_en_speak_markers(text)
+
+    # Step 4: Convert ALL remaining English to Persian phonetics (never leave raw Latin for FA Piper)
     remaining_english = list(set(re.findall(r'\b[a-zA-Z][a-zA-Z0-9+/\-]{1,}\b', text)))
     if remaining_english:
         unmapped = [
@@ -880,15 +946,19 @@ def normalize_mixed_persian_english_text(
             if repl:
                 text = re.sub(rf'\b{re.escape(w)}\b', repl, text)
 
-        # Absolute last resort: purge any leftover Latin so Piper never sees it
+        # Absolute last resort: purge any leftover Latin so FA Piper never sees it
         text = re.sub(r'\b[a-zA-Z][a-zA-Z0-9+/\-]*\b', '', text)
 
-    # Step 5: Disambiguate Persian Homographs & Speech Engine Pronunciation Bugs
-    # (پادکست→پادکَست، سرور→سِروِر، نود→گره with ninety-number protection، …)
+    text = restore_en_speak_markers(text, en_speak_slots)
+
+    # Step 5: Homographs + mark podcast/Knowly for hybrid English voice segments
     text = normalize_persian_homographs(text)
 
     # Step 6: Digits → spoken Persian words (critical for Piper fa_IR-amir)
     text = normalize_digits_for_speech(text)
+
+    # Protect EN markers so punctuation cadence does not rewrite ⟦EN:word⟧ colons
+    text, en_speak_slots = protect_en_speak_markers(text)
 
     # Step 7: Normalize Punctuation for Speech Breathing & Cadence
     # IMPORTANT: never split decimals like 1.35 → "1. 35" (breaks version reading).
@@ -899,6 +969,8 @@ def normalize_mixed_persian_english_text(
     text = re.sub(r'([،!?])\s*\1+', r'\1', text)
     text = re.sub(r'\n+', ' ', text)
     text = re.sub(r'\s{2,}', ' ', text)
+
+    text = restore_en_speak_markers(text, en_speak_slots)
 
     # Step 8: Final Typography Cleanup
     text = text.replace("ك", "ک").replace("ي", "ی")

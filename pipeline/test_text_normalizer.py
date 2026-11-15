@@ -1,18 +1,35 @@
 """Regression checks for Persian TTS pronunciation normalization."""
 
-from pipeline.text_normalizer import normalize_mixed_persian_english_text
+import re
+
+from pipeline.text_normalizer import (
+    EN_SPEAK_MARKER_RE,
+    KNOWLY_SPOKEN,
+    PODCAST_SPOKEN,
+    PODCASTS_SPOKEN,
+    normalize_mixed_persian_english_text,
+    split_hybrid_speech_segments,
+)
 
 
 def _n(text: str) -> str:
     return normalize_mixed_persian_english_text(text, enable_auto_learning=False)
 
 
+def _latin_outside_en_markers(text: str):
+    return re.search(r"[A-Za-z]", EN_SPEAK_MARKER_RE.sub("", text or ""))
+
+
 def test_podcast_and_server_vocalization():
     out = _n("این پادکست درباره سرورها و پادکست‌ها است")
-    assert "پادکَست" in out
-    assert "پادکست" not in out.replace("پادکَست", "")
+    assert PODCAST_SPOKEN in out
+    assert PODCASTS_SPOKEN in out
+    assert "پادکست" not in out
     assert "پادکاست" not in out
     assert "سِروِر" in out
+    segs = split_hybrid_speech_segments(out)
+    assert ("en", "podcast") in segs
+    assert ("en", "podcasts") in segs
 
 
 def test_node_morphology_and_ninety_protection():
@@ -58,14 +75,15 @@ def test_cluster_spellings_and_devops():
 
 def test_brand_not_nawli():
     out = _n("به Knowly خوش آمدید در blog.knowly.ir")
-    assert "نُولی" in out
+    assert KNOWLY_SPOKEN in out
     assert "ناولی" not in out
-    # Unvocalized brand form must be rewritten for Piper
-    assert "نولی" not in out.replace("نُولی", "")
-    assert "بلاگ نُولی" in out
+    assert "نولی" not in out
+    assert "نُولی" not in out
+    assert f"بلاگ {KNOWLY_SPOKEN}" in out
     assert "blog.knowly" not in out.lower()
-    assert _n("پادکاست فنی نولی") == "پادکَست فنی نُولی"
-    assert _n("پادکست فنی Knowly") == "پادکَست فنی نُولی"
+    assert PODCAST_SPOKEN in _n("پادکاست فنی نولی")
+    assert KNOWLY_SPOKEN in _n("پادکاست فنی نولی")
+    assert _n("پادکست فنی Knowly") == f"{PODCAST_SPOKEN} فنی {KNOWLY_SPOKEN}"
 
 
 def test_kubernetes_terms():
@@ -77,11 +95,10 @@ def test_kubernetes_terms():
 
 
 def test_english_parentheticals_stripped():
-    import re
     out = _n("ایزوله‌سازی (Isolation) و حافظه (Memory) در cgroup v2")
     assert "Isolation" not in out
     assert "Memory" not in out
-    assert not re.search(r"[A-Za-z]", out)
+    assert not _latin_outside_en_markers(out)
     assert "سی‌گروپ" in out
 
 
@@ -90,15 +107,25 @@ def test_no_latin_left_for_piper():
         "برای مهندسان SRE و DevOps، kubelet روی Node با Pod و Deployment "
         "و StatefulSet در Kubernetes مهم است. همچنین File Capabilities و User Namespaces."
     )
-    assert not re.search(r"[A-Za-z]", out), out
+    assert not _latin_outside_en_markers(out), out
     assert "اس‌آر‌ای" in out or "اس‌آر" in out
     assert "دِواپس" in out
     assert "کیوب‌لِت" in out
 
 
-if __name__ == "__main__":
-    import re
+def test_hybrid_en_markers_survive_purge():
+    out = _n("پادکست Knowly برای مهندسان")
+    assert PODCAST_SPOKEN in out
+    assert KNOWLY_SPOKEN in out
+    assert not _latin_outside_en_markers(out)
+    assert split_hybrid_speech_segments(out) == [
+        ("en", "podcast"),
+        ("en", "Knowly"),
+        ("fa", " برای مهندسان"),
+    ]
 
+
+if __name__ == "__main__":
     test_podcast_and_server_vocalization()
     test_node_morphology_and_ninety_protection()
     test_version_spacing_not_glued()
@@ -109,4 +136,5 @@ if __name__ == "__main__":
     test_kubernetes_terms()
     test_english_parentheticals_stripped()
     test_no_latin_left_for_piper()
+    test_hybrid_en_markers_survive_purge()
     print("All text_normalizer pronunciation regressions passed.")

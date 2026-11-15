@@ -25,12 +25,25 @@ from .config import (
     TTS_PROVIDER,
     AUDIO_OUTPUT_DIR,
 )
-from .text_normalizer import normalize_mixed_persian_english_text
+from .text_normalizer import (
+    EN_SPEAK_MARKER_RE,
+    normalize_mixed_persian_english_text,
+    split_hybrid_speech_segments,
+)
 
 
 def clean_persian_tts_script(text: str) -> str:
     """Prepare Persian text for clean, human-sounding speech synthesis using the auto-learning normalizer."""
     return normalize_mixed_persian_english_text(text, enable_auto_learning=True)
+
+
+def _flatten_en_speak_markers(script: str) -> str:
+    """Replace ⟦EN:word⟧ with the bare English word (fallback / browser-friendly)."""
+    return EN_SPEAK_MARKER_RE.sub(lambda m: m.group(1).strip(), script or "")
+
+
+def _script_has_en_segments(script: str) -> bool:
+    return bool(script and EN_SPEAK_MARKER_RE.search(script))
 
 
 def clean_english_tts_script(text: str) -> str:
@@ -79,12 +92,12 @@ def prepare_audio_script(post_data: Dict[str, Any], lang: str = "fa") -> str:
 
         body_summary = " ".join(body_paras)
         parts = [
-            "سلام و درود، به پادکَست فنی نُولی خوش آمدید.",
+            "سلام و درود، به پادکست فنی Knowly خوش آمدید.",
             f"در این اپیزود، به بررسی و تحلیل گزارش {title_clean} می‌پردازیم.",
             desc_clean,
             body_summary,
             "از کلیدی‌ترین توصیه‌های عملیاتی برای مهندسان زیرساخت، توجه ویژه به پایش مستمر متریک‌ها، تنظیم دقیق منابع و ارتقای تاب‌آوری سیستم است.",
-            "از اینکه همراه پادکَست فنی نُولی در وب‌سایت بلاگ نُولی بودید سپاسگزاریم.",
+            "از اینکه همراه پادکست فنی Knowly در وب‌سایت بلاگ Knowly بودید سپاسگزاریم.",
         ]
         full_script = " ".join([p for p in parts if p]).strip()
         return clean_persian_tts_script(full_script)[:8000]
@@ -140,6 +153,28 @@ def _split_into_chunks(text: str, max_chunk_chars: int = 180) -> List[str]:
     return [c for c in chunks if len(c.strip()) > 3]
 
 
+def _resample_wav_frames(
+    frames: bytes,
+    n_channels: int,
+    sampwidth: int,
+    from_rate: int,
+    to_rate: int,
+) -> bytes:
+    """Resample PCM frames when FA/EN Piper voices use different sample rates."""
+    if from_rate == to_rate or not frames:
+        return frames
+    try:
+        import audioop  # stdlib; deprecated in 3.13 but fine on 3.11/3.12
+
+        converted, _ = audioop.ratecv(
+            frames, sampwidth, n_channels, from_rate, to_rate, None
+        )
+        return converted
+    except Exception as e:
+        print(f"[AudioTTS] WAV resample warning: {e}")
+        return frames
+
+
 def _stitch_wav_buffers(wav_bytes_list: List[bytes]) -> Optional[bytes]:
     """Seamlessly stitch multiple WAV buffers into a single continuous WAV."""
     valid_wavs = [w for w in wav_bytes_list if w and w.startswith(b"RIFF")]
@@ -151,14 +186,39 @@ def _stitch_wav_buffers(wav_bytes_list: List[bytes]) -> Optional[bytes]:
     out_buf = io.BytesIO()
     try:
         with wave.open(io.BytesIO(valid_wavs[0]), "rb") as w0:
-            params = w0.getparams()
+            nchannels = w0.getnchannels()
+            sampwidth = w0.getsampwidth()
+            framerate = w0.getframerate()
+            comptype = w0.getcomptype()
+            compname = w0.getcompname()
 
         with wave.open(out_buf, "wb") as out_w:
-            out_w.setparams(params)
+            out_w.setnchannels(nchannels)
+            out_w.setsampwidth(sampwidth)
+            out_w.setframerate(framerate)
+            out_w.setcomptype(comptype, compname)
             for wb in valid_wavs:
                 try:
                     with wave.open(io.BytesIO(wb), "rb") as w:
-                        out_w.writeframes(w.readframes(w.getnframes()))
+                        frames = w.readframes(w.getnframes())
+                        if (
+                            w.getnchannels() != nchannels
+                            or w.getsampwidth() != sampwidth
+                        ):
+                            print(
+                                "[AudioTTS] Skipping WAV segment with incompatible "
+                                f"channels/width ({w.getnchannels()}/{w.getsampwidth()})"
+                            )
+                            continue
+                        if w.getframerate() != framerate:
+                            frames = _resample_wav_frames(
+                                frames,
+                                nchannels,
+                                sampwidth,
+                                w.getframerate(),
+                                framerate,
+                            )
+                        out_w.writeframes(frames)
                 except Exception:
                     pass
         return out_buf.getvalue()
@@ -336,6 +396,93 @@ def _nexus_model_chain() -> List[str]:
     return chain
 
 
+def _audio_bytes_to_wav(raw: bytes) -> Optional[bytes]:
+    """Normalize Nexus audio (WAV or MP3) to WAV bytes for hybrid stitching."""
+    if not raw:
+        return None
+    if raw.startswith(b"RIFF"):
+        return raw
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        print("[AudioTTS] ffmpeg missing; cannot convert EN segment to WAV")
+        return None
+
+    suffix = ".mp3"
+    if raw.startswith(b"ID3") or raw[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"):
+        suffix = ".mp3"
+    elif raw[4:8] == b"ftyp":
+        suffix = ".m4a"
+
+    in_path = out_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp_in:
+            tmp_in.write(raw)
+            in_path = tmp_in.name
+        out_path = in_path + ".wav"
+        cmd = [ffmpeg_bin, "-y", "-i", in_path, "-acodec", "pcm_s16le", "-ar", "22050", out_path]
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if res.returncode != 0 or not os.path.exists(out_path):
+            return None
+        with open(out_path, "rb") as f:
+            return f.read()
+    except Exception as e:
+        print(f"[AudioTTS] EN→WAV convert warning: {e}")
+        return None
+    finally:
+        for p in (in_path, out_path):
+            if p:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+
+def _synthesize_hybrid_piper(script: str) -> Optional[bytes]:
+    """
+    Synthesize FA narration with English loanword inserts (podcast, Knowly, …).
+
+    FA segments → piper fa_IR-amir-medium (WAV)
+    EN markers  → piper en_US-lessac-medium (often MP3 from Nexus → convert to WAV)
+    Then stitch WAVs (with resample if rates differ).
+    """
+    segments = split_hybrid_speech_segments(script)
+    if not any(lang == "en" for lang, _ in segments):
+        return None
+
+    print(
+        f"[AudioTTS] Hybrid FA/EN synthesis: {len(segments)} segment(s) "
+        f"({sum(1 for l, _ in segments if l == 'en')} EN loanword(s))..."
+    )
+    wav_buffers: List[bytes] = []
+    fa_voice = TTS_VOICE_PIPER
+    en_voice = TTS_VOICE_EN_PIPER
+
+    for lang, text in segments:
+        piece = (text or "").strip()
+        if not piece:
+            continue
+        if lang == "en":
+            wb = _call_nexus_single_chunk(piece, "piper", en_voice)
+            if not wb:
+                time.sleep(0.3)
+                wb = _call_nexus_single_chunk(piece, "piper", en_voice)
+        else:
+            wb = _call_nexus_tts_chunked(piece, "piper", fa_voice)
+
+        wav = _audio_bytes_to_wav(wb) if wb else None
+        if wav:
+            wav_buffers.append(wav)
+        else:
+            print(
+                f"[AudioTTS] Hybrid segment failed ({lang}): "
+                f"{piece[:60]!r}..."
+            )
+            return None
+
+    return _stitch_wav_buffers(wav_buffers)
+
+
 def _synthesize_edge_tts(script: str, output_mp3: Path, lang: str = "fa", voice: Optional[str] = None) -> bool:
     """Synthesize speech using Microsoft Azure Neural voices for studio-grade human quality."""
     try:
@@ -387,19 +534,38 @@ def generate_post_audio(
 
     if lang == "fa":
         force_edge = preferred_provider == "edge" or "Farid" in preferred_voice or "Dilara" in preferred_voice
+        has_en_loanwords = _script_has_en_segments(script)
+        # Edge/fish cannot switch voices mid-script; flatten markers for those paths.
+        flat_script = _flatten_en_speak_markers(script) if has_en_loanwords else script
 
         if force_edge:
             edge_voice = preferred_voice if ("Farid" in preferred_voice or "Dilara" in preferred_voice) else "fa-IR-FaridNeural"
             print(f"[AudioTTS] Using studio Neural voice ({edge_voice}) for Persian narration...")
-            if _synthesize_edge_tts(script, audio_file, lang="fa", voice=edge_voice):
+            if _synthesize_edge_tts(flat_script, audio_file, lang="fa", voice=edge_voice):
                 size_kb = audio_file.stat().st_size // 1024
                 print(f"[AudioTTS] FA Studio Audio generated: {audio_file.name} ({size_kb} KB)")
                 return f"/audio/posts/{slug}-fa.mp3"
 
+        # Preferred: hybrid piper stitches EN loanwords with English voice
+        if has_en_loanwords:
+            audio_bytes = _synthesize_hybrid_piper(script)
+            if audio_bytes:
+                success = _convert_to_mp3(audio_bytes, audio_file)
+                if success and audio_file.exists() and audio_file.stat().st_size > 1000:
+                    size_kb = audio_file.stat().st_size // 1024
+                    print(
+                        f"[AudioTTS] FA Audio generated via hybrid piper "
+                        f"(FA+EN): {audio_file.name} ({size_kb} KB)"
+                    )
+                    return f"/audio/posts/{slug}-fa.mp3"
+            print("[AudioTTS] Hybrid piper failed; trying mono Nexus models with flattened EN words...")
+
         for model in _nexus_model_chain():
+            # Markers are FA/EN hybrid-only; mono models get flattened English words
+            model_script = flat_script if has_en_loanwords else script
             voice = _nexus_voice_for_model(model, lang="fa")
             print(f"[AudioTTS] Trying Nexus model={model} voice={voice} ...")
-            audio_bytes = _call_nexus_tts_chunked(script, model=model, voice=voice)
+            audio_bytes = _call_nexus_tts_chunked(model_script, model=model, voice=voice)
             if not audio_bytes:
                 continue
             success = _convert_to_mp3(audio_bytes, audio_file)
@@ -409,7 +575,7 @@ def generate_post_audio(
                 return f"/audio/posts/{slug}-fa.mp3"
 
         print("[AudioTTS] Nexus speech models failed; falling back to studio FaridNeural voice...")
-        if _synthesize_edge_tts(script, audio_file, lang="fa", voice="fa-IR-FaridNeural"):
+        if _synthesize_edge_tts(flat_script, audio_file, lang="fa", voice="fa-IR-FaridNeural"):
             size_kb = audio_file.stat().st_size // 1024
             print(f"[AudioTTS] FA Audio generated via Neural fallback: {audio_file.name} ({size_kb} KB)")
             return f"/audio/posts/{slug}-fa.mp3"

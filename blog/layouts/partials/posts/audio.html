@@ -330,7 +330,7 @@ body.colorscheme-dark .post-audio-card,
       [/OpenTelemetry/gi, 'اوپن‌تله‌متری'], [/Docker/gi, 'داکر'],
       [/Linux/gi, 'لینوکس'], [/Python/gi, 'پایتون'],
       [/GitHub/gi, 'گیت‌هاب'], [/GitLab/gi, 'گیت‌لب'],
-      [/Knowly/gi, 'نُولی'], [/Bare-?metal/gi, 'بِیرمِتل'],
+      [/Bare-?metal/gi, 'بِیرمِتل'],
       [/\bCPU\b/g, 'سی‌پی‌یو'], [/\bGPU\b/g, 'جی‌پی‌یو'],
       [/\bRAM\b/g, 'رم'], [/\bAPI\b/g, 'ای‌پی‌آی'],
       [/\bDNS\b/g, 'دی‌ان‌اس'], [/\bTLS\b/g, 'تی‌ال‌اس'],
@@ -343,8 +343,9 @@ body.colorscheme-dark .post-audio-card,
     ];
 
     const FA_HOMOGRAPH_FIXES = [
-      [/ناولی|نولی/g, 'نُولی'],
-      [/پادکاست|پادکست/g, 'پادکَست'],
+      // Keep English pronunciation for loanwords (browser TTS)
+      [/ناولی|نُولی|نولی/g, 'Knowly'],
+      [/پادکاست|پادکَست|پادکست‌ها|پادکست/g, 'podcast'],
       [/سرور/g, 'سِروِر'],
       [/دوآپس|دواپس/g, 'دِواپس'],
       [/کانتینر/g, 'کانتِینِر'],
