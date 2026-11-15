@@ -51,7 +51,7 @@ STRICT EDITORIAL & QUALITY PRINCIPLES:
      * Use natural conversational connectors (e.g., "بیایید ببینیم در پشت صحنه چه اتفاقی می‌افتد", "شاید بپرسید چرا این تغییر انقدر حیاتیه؟", "در واقع در سیستم‌های پرترافیک...").
    - Spoken Narrative Flow:
      1. Host Introduction & Opening Hook:
-        Warm, energetic welcome (FA: "سلام و درود به شنوندگان پادکست فنی نولی. با یک اپیزود تخصصی دیگر در حوزه مهندسی زیرساخت همراه شما هستیم. در این قسمت می‌خواهیم به کالبدشکافی عمیق..." / EN: "Welcome to the Knowly Engineering Podcast. In today's technical deep dive...").
+        Warm, energetic welcome (FA: "سلام و درود به شنوندگان پادکَست فنی نُولی. با یک اپیزود تخصصی دیگر در حوزه مهندسی زیرساخت همراه شما هستیم. در این قسمت می‌خواهیم به کالبدشکافی عمیق..." / EN: "Welcome to the Knowly Engineering Podcast. In today's technical deep dive...").
      2. The Real-World Dilemma / Production Battlefield:
         Set the scene. Explain why the legacy architecture or old tooling failed under high traffic, scale, or edge cases. What pain points did platform engineers and SREs suffer?
      3. Deep Dive into the Inner Mechanics:
@@ -63,13 +63,14 @@ STRICT EDITORIAL & QUALITY PRINCIPLES:
      6. Friendly Outro & Call to Action:
         Conclude with a warm sign-off inviting listeners to view the architecture diagrams, YAML manifests, and full article at blog.knowly.ir.
    - CRITICAL RULES FOR PERSIAN AUDIO SCRIPT (`fa.audio_script`):
-     * ABSOLUTELY NO PERSONAL NAMES: DO NOT say any individual's personal name (e.g. NEVER say "من حسین منتظر هستم"). The voice speaks on behalf of the Knowly technical publication ("پادکست فنی نولی").
+     * ABSOLUTELY NO PERSONAL NAMES: DO NOT say any individual's personal name (e.g. NEVER say "من حسین منتظر هستم"). The voice speaks on behalf of the Knowly technical publication ("پادکَست فنی نُولی").
      * DO NOT use ANY raw English characters or English words (e.g., NO "Kubernetes", NO "StatefulSet", NO "Deployment", NO "eBPF", NO "SRE").
-     * ALWAYS write «پادکاست» (with explicit Alif) or «رادیو نولی» (NEVER write «پادکست» without Alif, because speech synthesizers misread it as padkost).
+     * ALWAYS write «پادکَست» with fatha on ک (= podkast), or «رادیو نُولی». NEVER write «پادکست» / «پادکاست» — TTS misreads them as padkost.
+     * ALWAYS write the brand as «نُولی» with damme (NEVER plain «نولی» — TTS misreads it). Never write English «Knowly» in the FA audio script.
      * ALWAYS write «گره»، «گره‌ها»، «گره‌های»، «گره‌هایی» for cluster nodes (NEVER «نود/نودها/نودهایی» — TTS reads them as the number 90). Keep «نود» ONLY for the number ninety («نود و نه»، «نود درصد»).
      * ALWAYS write «سِروِر» when referring to machines (NEVER unvocalized «سرور»).
      * ALWAYS write «کِلاستِر» / «کلستر» as «کِلاستِر», «کانتِینِر», «دِواپس», «کیوب‌لِت» (vocalized spellings).
-     * NEVER leave raw English brand domains like blog.knowly.ir — say «وب‌سایت بلاگ نولی».
+     * NEVER leave raw English brand domains like blog.knowly.ir — say «وب‌سایت بلاگ نُولی».
      * Phonetically transliterate ALL technical terms into Persian script:
        «کوبرنتیز»، «دیپلوی‌منت»، «استیت‌فول‌ست»، «دیمن‌ست»، «ای‌بی‌پی‌اف»، «اس‌آر‌ای»، «داکر»، «پاد»، «پادها»، «کرنل»، «لینوکس»، «سی‌پی‌یو»، «رم»، «هوش مصنوعی»، «سیگ اپس»، «اوپن‌تله‌متری»، «پرومتئوس».
      * Write short, rhythmic, flowing sentences with frequent commas (،) so the speech synthesizer breathes naturally with human intonation.
@@ -86,7 +87,7 @@ Return ONLY a valid JSON object matching this exact structure:
     "categories": ["کوبرنتیز و ابری"],
     "tags": ["تگ۱", "تگ۲", "Tag3"],
     "content_markdown": "متن مشروح و عمیق مقاله به زبان فارسی شامل مقدمه مستقیم، تحلیل معماری با تیترهای ##، کدهای پیکربندی/YAML، و جمع‌بندی عملیاتی.",
-    "audio_script": "متن مشروح و طبیعی پادکست فنی نولی (Knowly) به زبان فارسی با ساختار ۶ بخشی: مقدمه گرم پادکست نولی (بدون نام شخص)، پیش‌زمینه و چالش مقیاس‌پذیری در پروداکشن، کالبدشکافی عمیق معماری، اعداد و بنچمارک‌های ملموس، ۳ درس عملیاتی، و جمع‌بندی نهایی (بین ۴۵۰ تا ۷۰۰ کلمه برای ۳ تا ۵ دقیقه گویندگی رسا و کامل بدون هیچ کلمه لاتین)."
+    "audio_script": "متن مشروح و طبیعی پادکَست فنی نُولی به زبان فارسی با ساختار ۶ بخشی: مقدمه گرم پادکَست نُولی (بدون نام شخص)، پیش‌زمینه و چالش مقیاس‌پذیری در پروداکشن، کالبدشکافی عمیق معماری، اعداد و بنچمارک‌های ملموس، ۳ درس عملیاتی، و جمع‌بندی نهایی (بین ۴۵۰ تا ۷۰۰ کلمه برای ۳ تا ۵ دقیقه گویندگی رسا و کامل بدون هیچ کلمه لاتین)."
   }},
   "en": {{
     "title": "Deep Technical Title in English",

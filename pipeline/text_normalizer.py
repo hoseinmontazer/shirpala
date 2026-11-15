@@ -32,9 +32,9 @@ BASE_TECHNICAL_DICTIONARY: Dict[str, str] = {
     "OpenTelemetry": "اوپن‌تله‌متری",
     "Linux Foundation": "بنیاد لینوکس",
 
-    # Brand
-    "Knowly": "نولی",
-    "knowly": "نولی",
+    # Brand — vocalized «نُولی» so Piper says no-li (not na-va-li / navali)
+    "Knowly": "نُولی",
+    "knowly": "نُولی",
 
     # Core Roles & Practices
     # Vocalized form: plain «دوآپس/دواپس» is often misread by TTS engines.
@@ -256,8 +256,9 @@ BASE_TECHNICAL_DICTIONARY: Dict[str, str] = {
     "Issue": "ایشو",
 
     # Media & Platforms
-    "podcast": "پادکاست",
-    "podcasts": "پادکاست‌ها",
+    # «پادکَست» (fatha on ک) = podkast; plain پادکست/پادکاست is misread as padkost.
+    "podcast": "پادکَست",
+    "podcasts": "پادکَست‌ها",
     "blog": "بلاگ",
     "post": "پست",
 
@@ -366,9 +367,14 @@ def _save_persistent_cache():
 _load_persistent_cache()
 
 # Brand / quality overrides that must always win over a polluted auto-learn cache.
+# Spoken brand form for TTS engines (Piper misreads unvocalized «نولی»).
+KNOWLY_SPOKEN = "نُولی"
+# Fatha on ک → podkast (not padkost). Confirmed preferred spoken form.
+PODCAST_SPOKEN = "پادکَست"
+
 _DICTIONARY_OVERRIDES: Dict[str, str] = {
-    "Knowly": "نولی",
-    "knowly": "نولی",
+    "Knowly": KNOWLY_SPOKEN,
+    "knowly": KNOWLY_SPOKEN,
     "DevOps": "دِواپس",
     "Kubelet": "کیوب‌لِت",
 }
@@ -630,8 +636,12 @@ def _replace_fa_stem(text: str, stem: str, replacement: str) -> str:
 # Stems that TTS engines systematically misread (Piper/eSpeak/FaridNeural).
 # Applied longest-conflict-first via ordered list; morphology covers ها/های/هایی/ی.
 PERSIAN_TTS_STEM_FIXES = [
-    # پادکست -> padkost; force long ā: پادکاست
-    ("پادکست", "پادکاست"),
+    # Brand Knowly: unvocalized «نولی» is misread by Piper
+    ("نولی", KNOWLY_SPOKEN),
+    ("ناولی", KNOWLY_SPOKEN),  # polluted-cache leftover
+    # پادکست/پادکاست → «پادکَست» (podkast; Piper padkost fix)
+    ("پادکاست", PODCAST_SPOKEN),
+    ("پادکست", PODCAST_SPOKEN),
     # سرور -> sarvar (master); vocalize server reading
     ("سرور", "سِروِر"),
     # دواپس / دوآپس misread without kasra
@@ -815,7 +825,7 @@ def normalize_mixed_persian_english_text(
     # Brand site spoken form (before generic URL stripping)
     text = re.sub(
         r'(?:https?://)?(?:www\.)?blog\.knowly\.ir\b',
-        ' وب‌سایت بلاگ نولی ',
+        f' وب‌سایت بلاگ {KNOWLY_SPOKEN} ',
         text,
         flags=re.IGNORECASE,
     )
@@ -874,7 +884,7 @@ def normalize_mixed_persian_english_text(
         text = re.sub(r'\b[a-zA-Z][a-zA-Z0-9+/\-]*\b', '', text)
 
     # Step 5: Disambiguate Persian Homographs & Speech Engine Pronunciation Bugs
-    # (پادکست→پادکاست، سرور→سِروِر، نود→گره with ninety-number protection, کلستر→کِلاستِر، …)
+    # (پادکست→پادکَست، سرور→سِروِر، نود→گره with ninety-number protection، …)
     text = normalize_persian_homographs(text)
 
     # Step 6: Digits → spoken Persian words (critical for Piper fa_IR-amir)

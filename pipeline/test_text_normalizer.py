@@ -9,8 +9,9 @@ def _n(text: str) -> str:
 
 def test_podcast_and_server_vocalization():
     out = _n("این پادکست درباره سرورها و پادکست‌ها است")
-    assert "پادکاست" in out
-    assert "پادکست" not in out.replace("پادکاست", "")
+    assert "پادکَست" in out
+    assert "پادکست" not in out.replace("پادکَست", "")
+    assert "پادکاست" not in out
     assert "سِروِر" in out
 
 
@@ -57,10 +58,14 @@ def test_cluster_spellings_and_devops():
 
 def test_brand_not_nawli():
     out = _n("به Knowly خوش آمدید در blog.knowly.ir")
-    assert "نولی" in out
+    assert "نُولی" in out
     assert "ناولی" not in out
-    assert "بلاگ نولی" in out
+    # Unvocalized brand form must be rewritten for Piper
+    assert "نولی" not in out.replace("نُولی", "")
+    assert "بلاگ نُولی" in out
     assert "blog.knowly" not in out.lower()
+    assert _n("پادکاست فنی نولی") == "پادکَست فنی نُولی"
+    assert _n("پادکست فنی Knowly") == "پادکَست فنی نُولی"
 
 
 def test_kubernetes_terms():
