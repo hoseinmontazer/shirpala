@@ -4,11 +4,15 @@ blog/resources/_gen/
 .hugo_build.lock
 blog/.hugo_build.lock
 
+# Runtime-generated posts & podcast MP3s
+blog/content/fa/posts/*.md
+blog/content/en/posts/*.md
+blog/static/audio/posts/*.mp3
+
 # Pipeline database, logs, and environments
 pipeline.db
 pipeline.db-journal
 pipeline_data/*
-!pipeline_data/phonetic_cache.json
 .env
 *.log
 
