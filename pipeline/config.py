@@ -79,5 +79,6 @@ TELEGRAM_ENABLED = os.getenv("TELEGRAM_ENABLED", "false").lower() in ("true", "1
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHANNEL_ID = os.getenv("TELEGRAM_CHANNEL_ID", "").strip()
 TELEGRAM_SEND_AUDIO = os.getenv("TELEGRAM_SEND_AUDIO", "true").lower() in ("true", "1", "yes")
+TELEGRAM_SEND_QUIZ = os.getenv("TELEGRAM_SEND_QUIZ", "true").lower() in ("true", "1", "yes")
 TELEGRAM_PROXY = os.getenv("TELEGRAM_PROXY", "").strip()
 SITE_BASE_URL = os.getenv("SITE_BASE_URL", "https://blog.knowly.ir").rstrip("/")

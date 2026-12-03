@@ -305,6 +305,54 @@ def broadcast_to_telegram(
             print("[Telegram] 💡 Tip: If you are behind a firewall or in an environment where api.telegram.org is filtered, set TELEGRAM_PROXY=socks5://127.0.0.1:1080 (or your proxy) in .env.")
         return False
 
+
+def send_telegram_quiz(
+    question: str,
+    options: List[str],
+    correct_option_id: int,
+    explanation: str = "",
+) -> bool:
+    """Send an interactive Telegram Quiz poll (`sendPoll` type='quiz') to the channel."""
+    if not TELEGRAM_ENABLED:
+        print("[Telegram] Telegram quiz skipped (TELEGRAM_ENABLED=false).")
+        return True
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHANNEL_ID:
+        print("[Telegram] ⚠️ TELEGRAM_BOT_TOKEN or TELEGRAM_CHANNEL_ID is not configured.")
+        return False
+    if not question or len(options) < 2 or not (0 <= correct_option_id < len(options)):
+        return False
+
+    proxies = _get_proxies()
+    base_api = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
+    payload: Dict[str, Any] = {
+        "chat_id": TELEGRAM_CHANNEL_ID,
+        "question": question[:300],
+        "options": [o[:100] for o in options[:10]],
+        "type": "quiz",
+        "correct_option_id": correct_option_id,
+        "is_anonymous": True,
+    }
+    if explanation:
+        payload["explanation"] = explanation[:200]
+        payload["explanation_parse_mode"] = "HTML"
+
+    try:
+        resp = requests.post(
+            f"{base_api}/sendPoll",
+            json=payload,
+            proxies=proxies,
+            timeout=30,
+        )
+        result = resp.json()
+        if result.get("ok"):
+            print(f"[Telegram] ✅ Published interactive quiz poll to {TELEGRAM_CHANNEL_ID}!")
+            return True
+        print(f"[Telegram] ⚠️ sendPoll API returned error: {result.get('description')}")
+        return False
+    except Exception as e:
+        print(f"[Telegram] ⚠️ Error sending quiz poll: {e}")
+        return False
+
 def test_telegram_connection() -> bool:
     """Diagnostic tool to verify bot credentials and channel permissions."""
     print("=" * 60)

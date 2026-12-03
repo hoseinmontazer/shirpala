@@ -251,6 +251,51 @@ class TestOriginalAndTwoHostPodcast(unittest.TestCase):
             self.assertEqual(len(second), 1)
             self.assertNotEqual(second[0]["slug"], first[0]["slug"])
 
+    def test_generate_daily_quiz_dedup_and_send_poll(self):
+        from pipeline.db import init_db
+        from pipeline.quiz_generator import generate_daily_quiz
+        from pipeline.telegram_publisher import send_telegram_quiz
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "quiz.db"
+            init_db(db_path=db_path)
+            q1 = generate_daily_quiz(db_path=db_path)
+            q2 = generate_daily_quiz(db_path=db_path)
+            self.assertIsNotNone(q1)
+            self.assertIsNotNone(q2)
+            self.assertNotEqual(q1["slug"], q2["slug"])
+            self.assertEqual(len(q1["options"]), 4)
+            self.assertIn(q1["correct_option_id"], (0, 1, 2, 3))
+
+        captured = {}
+
+        class FakePostResp:
+            def json(self):
+                return {"ok": True}
+
+        def fake_post(url, json=None, proxies=None, timeout=30):
+            captured["url"] = url
+            captured["payload"] = json
+            return FakePostResp()
+
+        with patch("pipeline.telegram_publisher.TELEGRAM_ENABLED", True), patch(
+            "pipeline.telegram_publisher.TELEGRAM_BOT_TOKEN", "123:ABC"
+        ), patch(
+            "pipeline.telegram_publisher.TELEGRAM_CHANNEL_ID", "@knowly_test"
+        ), patch(
+            "pipeline.telegram_publisher.requests.post", side_effect=fake_post
+        ):
+            ok = send_telegram_quiz(
+                question=q1["question"],
+                options=q1["options"],
+                correct_option_id=q1["correct_option_id"],
+                explanation=q1["explanation"],
+            )
+        self.assertTrue(ok)
+        self.assertTrue(captured["url"].endswith("/sendPoll"))
+        self.assertEqual(captured["payload"]["type"], "quiz")
+        self.assertEqual(len(captured["payload"]["options"]), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

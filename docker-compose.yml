@@ -55,6 +55,7 @@ services:
       - SCHEDULE_TIME=${SCHEDULE_TIME:-07:00}
       - DAILY_MAX_POSTS=${DAILY_MAX_POSTS:-3}
       - ORIGINAL_POSTS_PER_RUN=${ORIGINAL_POSTS_PER_RUN:-1}
+      - TELEGRAM_SEND_QUIZ=${TELEGRAM_SEND_QUIZ:-true}
       - AUDIT_MIN_SCORE=${AUDIT_MIN_SCORE:-75}
       - POSTS_FA_DIR=/app/blog/content/fa/posts
       - POSTS_EN_DIR=/app/blog/content/en/posts

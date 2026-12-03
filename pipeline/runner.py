@@ -3,16 +3,17 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from .config import DAILY_MAX_POSTS, ORIGINAL_POSTS_PER_RUN, SCHEDULE_TIME, AUDIT_MIN_SCORE, TTS_ENABLED, LLM_PROVIDER
+from .config import DAILY_MAX_POSTS, ORIGINAL_POSTS_PER_RUN, SCHEDULE_TIME, AUDIT_MIN_SCORE, TTS_ENABLED, LLM_PROVIDER, TELEGRAM_ENABLED, TELEGRAM_SEND_QUIZ
 from .db import init_db, get_stats, get_published_counts_by_source, get_fetched_candidates
 from .fetcher import fetch_new_articles, select_diverse_articles, enrich_with_source_metadata
 from .translator import translate_article
 from .original_generator import pick_next_original_topics, generate_original_post
+from .quiz_generator import generate_daily_quiz
 from .auditor import audit_and_clean_post
 from .publisher import publish_post
 from .audio_generator import generate_post_audio
 from .transcriber import transcribe_audio_file
-from .telegram_publisher import broadcast_to_telegram, test_telegram_connection
+from .telegram_publisher import broadcast_to_telegram, send_telegram_quiz, test_telegram_connection
 
 def _process_prepared_post(
     translation: Dict[str, Any],
@@ -179,6 +180,20 @@ def run_pipeline(limit: int = DAILY_MAX_POSTS, enable_tts: bool = TTS_ENABLED):
                 flagged_count += int(flg)
         else:
             print("ℹ️ No new unread articles found across sources.")
+
+    # Part C: Interactive Telegram Technical Quiz (sendPoll)
+    if TELEGRAM_ENABLED and TELEGRAM_SEND_QUIZ:
+        try:
+            quiz = generate_daily_quiz()
+            if quiz:
+                send_telegram_quiz(
+                    question=quiz["question"],
+                    options=quiz["options"],
+                    correct_option_id=quiz["correct_option_id"],
+                    explanation=quiz.get("explanation", ""),
+                )
+        except Exception as e:
+            print(f"⚠️ Daily quiz warning: {e}")
 
     print("\n" + "=" * 60)
     print("📊 Pipeline Execution Summary:")
