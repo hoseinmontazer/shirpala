@@ -150,17 +150,17 @@ class TestTigelNormalizationAndTelegramMedia(unittest.TestCase):
     def test_normalize_for_tigel_tts_preserves_english_and_strips_piper_harakat(self):
         from pipeline.text_normalizer import normalize_for_tigel_tts
 
-        raw = "در این پادکَست فنی نُولی، سِروِرهای کوبرنتیز و ای‌بی‌پی‌اف و نودهای کِلاستِر با رم و v1.35 و نود و نه درصد بررسی می‌شوند."
+        raw = "در این پادکَست فنی نُولی، Nginx و سِروِرهای Kubernetes و eBPF و نودهای کِلاستِر با RAM و v1.35 و نود و نه درصد بررسی می‌شوند."
         out = normalize_for_tigel_tts(raw)
-        # No Piper harakat left
+        # No Piper harakat and no raw English words left for Tigel's Persian voices
         self.assertNotRegex(out, r"[\u064b-\u065f\u0670]")
-        # Natural bilingual forms for OmniVoice
-        self.assertIn("podcast", out)
-        self.assertIn("Knowly", out)
-        self.assertIn("Kubernetes", out)
-        self.assertIn("eBPF", out)
-        self.assertIn("RAM", out)
-        self.assertIn("1.35", out)
+        self.assertNotRegex(out, r"[A-Za-z]")
+        self.assertIn("انجین‌ایکس", out)
+        self.assertIn("پادکست", out)
+        self.assertIn("نولی", out)
+        self.assertIn("کوبرنتیز", out)
+        self.assertIn("ای‌بی‌پی‌اف", out)
+        self.assertIn("رم", out)
         # Cluster node -> گره while ninety stays نود و نه
         self.assertIn("گره‌های", out)
         self.assertIn("نود و نه درصد", out)
