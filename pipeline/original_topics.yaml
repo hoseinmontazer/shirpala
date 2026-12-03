@@ -1,0 +1,128 @@
+topics:
+  - slug: "nginx-vs-envoy-vs-caddy-production"
+    kind: "battle"
+    source_name: "Knowly Architecture Battle"
+    category: "لینوکس و شبکه"
+    tags: ["Nginx", "Envoy", "Caddy", "Networking", "DevOps"]
+    title: "Nginx در برابر Envoy و Caddy: کدام Reverse Proxy در پروداکشن برنده است؟"
+    angle: "مقایسه مدل پردازش (Event-driven vs Thread-per-worker xDS)، مصرف حافظه زیر بار بالا، reload بدون قطعی، و انتخاب درست برای تیم‌های کوچک در برابر سرویس‌مش."
+
+  - slug: "oomkill-3am-kubernetes-cgroup-mystery"
+    kind: "war_story"
+    source_name: "Knowly 3AM War Story"
+    category: "کوبرنتیز و ابری"
+    tags: ["Kubernetes", "Linux", "cgroup", "OOMKill", "SRE"]
+    title: "ساعت ۳ صبح و خطای OOMKill بی‌دلیل در Kubernetes: ریشه‌یابی cgroup و حافظه"
+    angle: "چرا با وجود مصرف کم Heap، کانتینر با Exit Code 137 می‌میرد؟ بررسی Page Cache، تفاوت cgroup v1/v2، و دستورات دقیق دیباگ با kubectl describe، dmesg و memory.events."
+
+  - slug: "docker-compose-vs-kubernetes-small-team"
+    kind: "battle"
+    source_name: "Knowly Architecture Battle"
+    category: "کانتینرها"
+    tags: ["Docker", "Kubernetes", "Architecture", "DevOps"]
+    title: "Docker Compose در برابر Kubernetes: تیم ۵ نفره واقعاً به K8s نیاز دارد؟"
+    angle: "هزینه پنهان نگهداری کنترل‌پلین، سرعت دیپلوی، مدیریت سکرت و Zero-downtime، و معیارهای واقعی برای مهاجرت از Docker Compose به Kubernetes یا k3s."
+
+  - slug: "conntrack-table-full-packet-drop-war-story"
+    kind: "war_story"
+    source_name: "Knowly 3AM War Story"
+    category: "لینوکس و شبکه"
+    tags: ["Linux", "Networking", "conntrack", "Troubleshooting", "SRE"]
+    title: "پر شدن جدول conntrack لینوکس در اوج ترافیک و قطع ناگهانی کانکشن‌ها"
+    angle: "تحلیل پیام nf_conntrack: table full, dropping packet، بررسی دستورات conntrack -S، sysctl net.netfilter.nf_conntrack_max، و راه‌حل NOTRACK برای سرویس‌های پرترافیک."
+
+  - slug: "kafka-vs-rabbitmq-vs-nats-messaging"
+    kind: "battle"
+    source_name: "Knowly Architecture Battle"
+    category: "معماری توزیع‌شده"
+    tags: ["Kafka", "RabbitMQ", "NATS", "DistributedSystems", "Architecture"]
+    title: "Kafka در برابر RabbitMQ و NATS: انتخاب درست صف پیام در سیستم‌های پرترافیک"
+    angle: "تفاوت Log-based vs Broker-based، الگوی Replay و Consumer Group، تاخیر p99، هزینه عملیاتی JVM/ZooKeeper/KRaft و JetStream."
+
+  - slug: "kubernetes-dns-ndots5-latency-war-story"
+    kind: "war_story"
+    source_name: "Knowly 3AM War Story"
+    category: "کوبرنتیز و ابری"
+    tags: ["Kubernetes", "DNS", "CoreDNS", "Latency", "SRE"]
+    title: "کندی مرموز DNS در کلاستر Kubernetes: چرا درخواست‌ها ۵ ثانیه قفل می‌شوند؟"
+    angle: "کالبدشکافی ndots:5 در /etc/resolv.conf، مسابقه Conntrack UDP بین IPv4/IPv6، استفاده از NodeLocal DNSCache و تنظیم dnsConfig."
+
+  - slug: "postgresql-vs-clickhouse-analytics"
+    kind: "battle"
+    source_name: "Knowly Architecture Battle"
+    category: "بک‌اند و دیتابیس"
+    tags: ["PostgreSQL", "ClickHouse", "Database", "Performance"]
+    title: "PostgreSQL در برابر ClickHouse: چه زمانی OLTP کم می‌آورد و باید ستونی فکر کرد؟"
+    angle: "تفاوت Row-oriented vs Columnar، فشرده‌سازی و I/O دیسک، کوئری‌های تجمیعی روی میلیاردها ردیف، و الگوی ترکیبی Postgres + ClickHouse."
+
+  - slug: "redis-cache-stampede-makes-system-slower"
+    kind: "war_story"
+    source_name: "Knowly 3AM War Story"
+    category: "معماری توزیع‌شده"
+    tags: ["Redis", "Caching", "Performance", "SRE"]
+    title: "چرا اضافه کردن Redis گاهی سیستم را کندتر می‌کند؟ (Cache Stampede & Hot Keys)"
+    angle: "ریشه‌یابی هجوم هم‌زمان درخواست‌ها هنگام انقضای TTL، قفل تک‌رشته‌ای Redis روی Hot Keyها، و راه‌حل Probabilistic Early Expiration و Singleflight."
+
+  - slug: "prometheus-vs-victoriametrics-scale"
+    kind: "battle"
+    source_name: "Knowly Architecture Battle"
+    category: "مشاهده‌پذیری و SRE"
+    tags: ["Prometheus", "VictoriaMetrics", "Observability", "SRE"]
+    title: "Prometheus در برابر VictoriaMetrics در مقیاس میلیونی متریک"
+    angle: "مقایسه High Cardinality، مصرف RAM و دیسک، سازگاری PromQL/MetricsQL، و معماری HA بدون پیچیدگی Thanos."
+
+  - slug: "no-space-left-inodes-deleted-files-war-story"
+    kind: "war_story"
+    source_name: "Knowly 3AM War Story"
+    category: "لینوکس و سیستم"
+    tags: ["Linux", "Storage", "Debugging", "SRE"]
+    title: "دیسک پر نشده ولی خطای No space left on device می‌آید! (Inodes و فایل‌های باز)"
+    angle: "بررسی تفاوت df -h با df -i، فایل‌های لاگ پاک‌شده که هنوز توسط پروسه باز هستند (lsof +L1)، و بازیابی ایمن فضا بدون ریبوت."
+
+  - slug: "redis-vs-valkey-vs-dragonfly"
+    kind: "battle"
+    source_name: "Knowly Architecture Battle"
+    category: "بک‌اند و دیتابیس"
+    tags: ["Redis", "Valkey", "Dragonfly", "Caching", "Performance"]
+    title: "Redis در برابر Valkey و Dragonfly: کدام کش رم‌محور را در ۲۰۲۵ انتخاب کنیم؟"
+    angle: "مقایسه لایسنس، معماری تک‌رشته‌ای در برابر Shared-nothing multi-threaded، و بنچمارک حافظه و throughput."
+
+  - slug: "cfs-cpu-throttling-container-latency-war-story"
+    kind: "war_story"
+    source_name: "Knowly 3AM War Story"
+    category: "کانتینرها"
+    tags: ["Linux", "Kubernetes", "CPU", "Performance", "SRE"]
+    title: "مصرف CPU زیر ۲۰٪ است ولی API تایم‌اوت می‌خورد: تلهٔ پنهان CPU Throttling"
+    angle: "نحوه کار Linux CFS Bandwidth Control (cfs_period_us و cfs_quota_us)، چرا تنظیم cpu limits در K8s باعث جهش p99 می‌شود و کی باید limits را برداشت."
+
+  - slug: "grpc-vs-rest-vs-graphql-microservices"
+    kind: "battle"
+    source_name: "Knowly Architecture Battle"
+    category: "بک‌اند و زبان گو"
+    tags: ["gRPC", "REST", "GraphQL", "Backend", "Architecture"]
+    title: "gRPC در برابر REST و GraphQL در ارتباط بین میکروسرویس‌ها"
+    angle: "هزینه سریال‌سازی JSON در برابر Protobuf، مالتی‌پلکسینگ HTTP/2، چالش لودبالانسینگ L4/L7، و استراتژی انتخاب برای API عمومی در برابر سرویس داخلی."
+
+  - slug: "pgbouncer-connection-pool-exhaustion-war-story"
+    kind: "war_story"
+    source_name: "Knowly 3AM War Story"
+    category: "بک‌اند و دیتابیس"
+    tags: ["PostgreSQL", "PgBouncer", "Database", "SRE"]
+    title: "دومینوی تایم‌اوت در دیتابیس: وقتی Connection Pool پر می‌شود چه اتفاقی می‌افتد؟"
+    angle: "تفاوت Session Pooling و Transaction Pooling در PgBouncer، تلهٔ Prepared Statements، و کشف کوئری‌های قفل‌کننده در pg_stat_activity."
+
+  - slug: "wireguard-vs-openvpn-vs-tailscale"
+    kind: "battle"
+    source_name: "Knowly Architecture Battle"
+    category: "لینوکس و شبکه"
+    tags: ["WireGuard", "OpenVPN", "Tailscale", "Networking", "Security"]
+    title: "WireGuard در برابر OpenVPN و Tailscale: معماری VPN مدرن برای تیم‌های فنی"
+    angle: "تفاوت کرنل‌اسپیس در برابر یوزراسپیس، سرعت Handshake و Roaming، هزینه MTU، و Mesh Overlay بدون نقطهٔ شکست مرکزی."
+
+  - slug: "zero-downtime-database-migration-war-story"
+    kind: "war_story"
+    source_name: "Knowly 3AM War Story"
+    category: "بک‌اند و دیتابیس"
+    tags: ["PostgreSQL", "Database", "Migration", "SRE"]
+    title: "مهاجرت بدون قطعی روی جدول ۱۰۰ میلیونی: الگوی Expand and Contract"
+    angle: "چرا ALTER TABLE ساده کل سرویس را قفل می‌کند؟ بررسی Lock Queue در Postgres، ستون‌های Nullable، بک‌فیل دسته‌ای و Lock Timeout."

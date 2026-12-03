@@ -87,14 +87,25 @@ def _build_telegram_caption(
     tags: List[str],
     is_podcast: bool = True,
     highlights: Optional[List[str]] = None,
+    hook: Optional[str] = None,
+    content_kind: Optional[str] = None,
 ) -> str:
     """Construct an engaging, beautifully formatted HTML message for Telegram."""
     fa_url = f"{SITE_BASE_URL}/fa/posts/{slug}/"
     en_url = f"{SITE_BASE_URL}/en/posts/{slug}/"
     hashtags = _format_hashtags(tags)
 
-    header = "🎙 <b>پادکست و تحلیل فنی نولی (Knowly)</b>" if is_podcast else "🚀 <b>مقاله جدید در پایگاه فنی نولی (Knowly)</b>"
+    if content_kind == "battle":
+        header = "⚔️ <b>نبرد معماری و مقایسه فنی (مناظره ۲ نفره)</b>"
+    elif content_kind == "war_story":
+        header = "🔥 <b>سناریوی خرابی پروداکشن (کالبدشکافی ۳ صبح)</b>"
+    elif is_podcast:
+        header = "🎙 <b>پادکست و تحلیل فنی نولی (Knowly)</b>"
+    else:
+        header = "🚀 <b>مقاله جدید در پایگاه فنی نولی (Knowly)</b>"
     channel_display = TELEGRAM_CHANNEL_ID if TELEGRAM_CHANNEL_ID.startswith("@") else "کانال نولی (Knowly)"
+
+    hook_block = f"💡 <i>{html.escape(hook.strip())}</i>\n\n" if (hook and hook.strip()) else ""
 
     highlights_block = ""
     if highlights:
@@ -103,6 +114,7 @@ def _build_telegram_caption(
 
     def _render(desc_text: str, extra_block: str) -> str:
         return (
+            f"{hook_block}"
             f"{header}\n\n"
             f"📌 <b>{html.escape(title)}</b>\n\n"
             f"📝 {html.escape(desc_text)}"
@@ -151,6 +163,8 @@ def broadcast_to_telegram(
     title = fa_data.get("title", "مقاله جدید شیرپالا")
     description = fa_data.get("description", "")
     tags = fa_data.get("tags", [])
+    hook = fa_data.get("hook", "")
+    content_kind = post_data.get("content_kind", "")
     highlights = _extract_key_highlights(fa_data.get("content_markdown", ""))
 
     proxies = _get_proxies()
@@ -176,7 +190,7 @@ def broadcast_to_telegram(
     if downloaded_image:
         img_bytes, img_name, img_ctype = downloaded_image
         photo_caption = _build_telegram_caption(
-            title, description, slug_val, tags, is_podcast=False, highlights=highlights
+            title, description, slug_val, tags, is_podcast=False, highlights=highlights, hook=hook, content_kind=content_kind
         )
         print(f"[Telegram] Uploading article visual to channel ({TELEGRAM_CHANNEL_ID}): {img_name}...")
         try:
@@ -207,7 +221,7 @@ def broadcast_to_telegram(
             caption = f"🎧 <b>نسخه صوتی مقاله:</b> {html.escape(title)}\n🔗 <a href=\"{fa_url}\">مطالعه در وب‌سایت</a>"
         else:
             caption = _build_telegram_caption(
-                title, description, slug_val, tags, is_podcast=True, highlights=highlights
+                title, description, slug_val, tags, is_podcast=True, highlights=highlights, hook=hook, content_kind=content_kind
             )
         print(f"[Telegram] Uploading podcast audio to channel ({TELEGRAM_CHANNEL_ID}): {audio_file_path.name}...")
 
@@ -262,7 +276,7 @@ def broadcast_to_telegram(
 
     # 3. Fallback to rich text message (sendMessage)
     text_message = _build_telegram_caption(
-        title, description, slug_val, tags, is_podcast=False, highlights=highlights
+        title, description, slug_val, tags, is_podcast=False, highlights=highlights, hook=hook, content_kind=content_kind
     )
     print(f"[Telegram] Sending article text message to channel ({TELEGRAM_CHANNEL_ID})...")
 

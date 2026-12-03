@@ -3,142 +3,186 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from .config import DAILY_MAX_POSTS, SCHEDULE_TIME, AUDIT_MIN_SCORE, TTS_ENABLED, LLM_PROVIDER
+from .config import DAILY_MAX_POSTS, ORIGINAL_POSTS_PER_RUN, SCHEDULE_TIME, AUDIT_MIN_SCORE, TTS_ENABLED, LLM_PROVIDER
 from .db import init_db, get_stats, get_published_counts_by_source, get_fetched_candidates
 from .fetcher import fetch_new_articles, select_diverse_articles, enrich_with_source_metadata
 from .translator import translate_article
+from .original_generator import pick_next_original_topics, generate_original_post
 from .auditor import audit_and_clean_post
 from .publisher import publish_post
 from .audio_generator import generate_post_audio
 from .transcriber import transcribe_audio_file
 from .telegram_publisher import broadcast_to_telegram, test_telegram_connection
 
+def _process_prepared_post(
+    translation: Dict[str, Any],
+    source_url: str,
+    article_id: Optional[int],
+    image_url: str,
+    enable_tts: bool,
+) -> Tuple[bool, bool]:
+    """Audit, synthesize audio, publish to Hugo, and broadcast to Telegram."""
+    print("[Step 3/5] Running Quality & Schema Audit...")
+    is_approved, score, audited_post, audit_notes = audit_and_clean_post(
+        post_data=translation,
+        source_url=source_url,
+        min_score=AUDIT_MIN_SCORE,
+    )
+    # Preserve optional metadata (e.g. hook, content_kind) for Telegram formatting
+    if translation.get("content_kind"):
+        audited_post["content_kind"] = translation["content_kind"]
+    if isinstance(translation.get("fa"), dict) and translation["fa"].get("hook") and isinstance(audited_post.get("fa"), dict):
+        audited_post["fa"]["hook"] = translation["fa"]["hook"]
+
+    for note in audit_notes:
+        print(f"  • {note}")
+
+    audio_urls = {}
+    slug = audited_post.get("slug", "post")
+    if enable_tts and is_approved:
+        print("[Step 4/5] Generating Audio Podcast versions...")
+        if "fa" in audited_post:
+            fa_input = dict(audited_post["fa"])
+            fa_input["slug"] = slug
+            fa_input["source_name"] = audited_post.get("source_name", "")
+            try:
+                audio_urls["fa"] = generate_post_audio(fa_input, lang="fa")
+            except Exception as e:
+                print(f"⚠️ FA Audio generation warning: {e}")
+
+        if "en" in audited_post:
+            en_input = dict(audited_post["en"])
+            en_input["slug"] = slug
+            en_input["source_name"] = audited_post.get("source_name", "")
+            try:
+                audio_urls["en"] = generate_post_audio(en_input, lang="en")
+            except Exception as e:
+                print(f"⚠️ EN Audio generation warning: {e}")
+    else:
+        print("[Step 4/5] Audio generation skipped (TTS disabled or post not approved).")
+
+    print(f"[Step 5/5] Publishing to Hugo (Approved: {is_approved}, Score: {score}/100)...")
+    result_files = publish_post(
+        post_data=audited_post,
+        is_approved=is_approved,
+        audit_score=score,
+        audit_notes=audit_notes,
+        article_id=article_id,
+        audio_url=audio_urls,
+    )
+
+    if is_approved:
+        if isinstance(result_files, dict):
+            fa_aud = f" [FA Audio: {audio_urls.get('fa')}]" if audio_urls.get("fa") else ""
+            en_aud = f" [EN Audio: {audio_urls.get('en')}]" if audio_urls.get("en") else ""
+            print(f"🎉 Successfully Published Bilingual Article ({slug}):")
+            print(f"   • FA: {result_files['fa'].name}{fa_aud}")
+            print(f"   • EN: {result_files['en'].name}{en_aud}")
+        else:
+            print(f"🎉 Successfully Published: {result_files.name}")
+
+        try:
+            broadcast_to_telegram(
+                post_data=audited_post,
+                audio_urls=audio_urls,
+                slug=slug,
+                image_url=image_url,
+            )
+        except Exception as e:
+            print(f"⚠️ Telegram broadcast warning: {e}")
+        return True, False
+
+    if isinstance(result_files, dict):
+        print(f"⚠️ Flagged as Drafts: {result_files['fa'].name}, {result_files['en'].name}")
+    else:
+        print(f"⚠️ Flagged as Draft for Manual Review: {result_files.name}")
+    return False, True
+
+
 def run_pipeline(limit: int = DAILY_MAX_POSTS, enable_tts: bool = TTS_ENABLED):
-    """Execute one complete cycle of fetching, translating, auditing, and publishing."""
+    """Execute one complete cycle of original authoring, fetching, translating, auditing, and publishing."""
     print("=" * 60)
     print(f"🚀 Shirpala Pipeline Started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print(f"📋 Config: Provider={LLM_PROVIDER}, Daily Limit={limit}, Min Audit Score={AUDIT_MIN_SCORE}, TTS={enable_tts}")
+    print(f"📋 Config: Provider={LLM_PROVIDER}, Daily Limit={limit}, Original Quota={ORIGINAL_POSTS_PER_RUN}, Min Audit Score={AUDIT_MIN_SCORE}, TTS={enable_tts}")
     print("=" * 60)
 
     init_db()
 
-    # Step 1: Fetch new candidate articles + reuse any unpublished FETCHED backlog
-    print("\n[Step 1/5] Fetching new articles from configured sources...")
-    new_articles = fetch_new_articles(limit_per_source=2)
-    backlog_articles = enrich_with_source_metadata(get_fetched_candidates(limit=40))
-    candidates = new_articles + backlog_articles
-    if not candidates:
-        print("ℹ️ No new unread articles found across sources.")
-        return
-
-    published_counts = get_published_counts_by_source()
-    selected_articles = select_diverse_articles(
-        candidates,
-        limit=limit,
-        published_counts=published_counts,
-        max_per_source=1,
-    )
-    print(f"✅ Selected {len(selected_articles)} diverse article(s) for processing today.\n")
-
     published_count = 0
     flagged_count = 0
+    processed_count = 0
 
-    for idx, article in enumerate(selected_articles, 1):
+    # Part A: Original high-engagement posts (A vs B / 3AM War Story + 2-host podcast)
+    orig_quota = min(max(0, ORIGINAL_POSTS_PER_RUN), limit)
+    original_topics = pick_next_original_topics(limit=orig_quota) if orig_quota > 0 else []
+    for topic in original_topics:
+        processed_count += 1
         print("-" * 50)
-        print(f"Processing ({idx}/{len(selected_articles)}): {article['title']}")
-        print(f"Source: {article['source_name']} | URL: {article['url']}")
-
-        # Step 2: Translate & Adapt
-        print("[Step 2/5] Translating and adapting into Persian & English...")
+        print(f"Authoring Original ({topic['kind']}): {topic['title']}")
         try:
-            translation = translate_article(article)
+            translation = generate_original_post(topic)
+            pub, flg = _process_prepared_post(
+                translation=translation,
+                source_url="",
+                article_id=translation.get("article_id"),
+                image_url="",
+                enable_tts=enable_tts,
+            )
+            published_count += int(pub)
+            flagged_count += int(flg)
         except Exception as e:
-            print(f"❌ Translation error: {e}")
-            continue
+            print(f"❌ Original generation error: {e}")
 
-        # Step 3: Check & Audit First
-        print("[Step 3/5] Running Quality & Schema Audit...")
-        is_approved, score, audited_post, audit_notes = audit_and_clean_post(
-            post_data=translation,
-            source_url=article["url"],
-            min_score=AUDIT_MIN_SCORE
-        )
+    # Part B: Diverse external engineering articles for remaining daily slots
+    remaining_quota = max(0, limit - len(original_topics))
+    if remaining_quota > 0:
+        print("\n[Step 1/5] Fetching new articles from configured sources...")
+        new_articles = fetch_new_articles(limit_per_source=2)
+        backlog_articles = enrich_with_source_metadata(get_fetched_candidates(limit=40))
+        candidates = new_articles + backlog_articles
+        if candidates:
+            published_counts = get_published_counts_by_source()
+            selected_articles = select_diverse_articles(
+                candidates,
+                limit=remaining_quota,
+                published_counts=published_counts,
+                max_per_source=1,
+            )
+            print(f"✅ Selected {len(selected_articles)} diverse article(s) for remaining slots.\n")
 
-        for note in audit_notes:
-            print(f"  • {note}")
+            for idx, article in enumerate(selected_articles, 1):
+                processed_count += 1
+                print("-" * 50)
+                print(f"Processing ({idx}/{len(selected_articles)}): {article['title']}")
+                print(f"Source: {article['source_name']} | URL: {article['url']}")
 
-        # Step 4: Text-to-Speech (TTS) Audio Generation
-        audio_urls = {}
-        if enable_tts and is_approved:
-            print("[Step 4/5] Generating Audio Podcast versions (Nexus fish-speech/piper FA + EN)...")
-            slug = audited_post.get("slug", "post")
-
-            if "fa" in audited_post:
-                fa_input = dict(audited_post["fa"])
-                fa_input["slug"] = slug
-                fa_input["source_name"] = audited_post.get("source_name", "")
+                print("[Step 2/5] Translating and adapting into Persian & English...")
                 try:
-                    audio_urls["fa"] = generate_post_audio(fa_input, lang="fa")
+                    translation = translate_article(article)
                 except Exception as e:
-                    print(f"⚠️ FA Audio generation warning: {e}")
+                    print(f"❌ Translation error: {e}")
+                    continue
 
-            if "en" in audited_post:
-                en_input = dict(audited_post["en"])
-                en_input["slug"] = slug
-                en_input["source_name"] = audited_post.get("source_name", "")
-                try:
-                    audio_urls["en"] = generate_post_audio(en_input, lang="en")
-                except Exception as e:
-                    print(f"⚠️ EN Audio generation warning: {e}")
-        else:
-            print("[Step 4/5] Audio generation skipped (TTS disabled or post not approved).")
-
-        # Step 5: Publish to Hugo
-        print(f"[Step 5/5] Publishing to Hugo (Approved: {is_approved}, Score: {score}/100)...")
-        result_files = publish_post(
-            post_data=audited_post,
-            is_approved=is_approved,
-            audit_score=score,
-            audit_notes=audit_notes,
-            article_id=article.get("article_id"),
-            audio_url=audio_urls
-        )
-
-        if is_approved:
-            published_count += 1
-            if isinstance(result_files, dict):
-                fa_aud = f" [FA Audio: {audio_urls.get('fa')}]" if audio_urls.get('fa') else ""
-                en_aud = f" [EN Audio: {audio_urls.get('en')}]" if audio_urls.get('en') else ""
-                print(f"🎉 Successfully Published Bilingual Article ({slug}):")
-                print(f"   • FA: {result_files['fa'].name}{fa_aud}")
-                print(f"   • EN: {result_files['en'].name}{en_aud}")
-            else:
-                print(f"🎉 Successfully Published: {result_files.name}")
-
-            # Step 6: Broadcast to Telegram (if enabled)
-            try:
                 image_url = article.get("image_url") or ""
                 if not image_url and article.get("url"):
                     from .fetcher import extract_article_image
                     image_url = extract_article_image(article["url"])
-                broadcast_to_telegram(
-                    post_data=audited_post,
-                    audio_urls=audio_urls,
-                    slug=slug,
+
+                pub, flg = _process_prepared_post(
+                    translation=translation,
+                    source_url=article["url"],
+                    article_id=article.get("article_id"),
                     image_url=image_url,
+                    enable_tts=enable_tts,
                 )
-            except Exception as e:
-                print(f"⚠️ Telegram broadcast warning: {e}")
+                published_count += int(pub)
+                flagged_count += int(flg)
         else:
-            flagged_count += 1
-            if isinstance(result_files, dict):
-                print(f"⚠️ Flagged as Drafts: {result_files['fa'].name}, {result_files['en'].name}")
-            else:
-                print(f"⚠️ Flagged as Draft for Manual Review: {result_files.name}")
+            print("ℹ️ No new unread articles found across sources.")
 
     print("\n" + "=" * 60)
     print("📊 Pipeline Execution Summary:")
-    print(f"  • Processed: {len(selected_articles)}")
+    print(f"  • Processed: {processed_count}")
     print(f"  • Published (Live): {published_count}")
     print(f"  • Flagged (Draft): {flagged_count}")
     print("=" * 60)

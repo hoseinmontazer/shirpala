@@ -12,7 +12,7 @@ import urllib.request
 import urllib.error
 import concurrent.futures
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 from .config import (
     NEXUSLLM_BASE_URL,
     NEXUSLLM_API_KEY,
@@ -45,6 +45,49 @@ def clean_persian_tts_script(text: str) -> str:
 def clean_persian_tts_for_tigel(text: str) -> str:
     """Prepare Persian+English text for Tigel (/api/speak) without Piper-only harakat."""
     return normalize_for_tigel_tts(text)
+
+
+_DIALOGUE_TURN_RE = re.compile(
+    r"^\s*\[(HOST_A|HOST_B|HOST\s*A|HOST\s*B|گوینده\s*[1۱]|گوینده\s*[2۲])\]\s*:\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
+def parse_dialogue_turns(script: str) -> List[Tuple[str, str]]:
+    """Parse [HOST_A]: / [HOST_B]: dialogue turns from an audio_script."""
+    if not script:
+        return []
+    turns: List[Tuple[str, str]] = []
+    current_speaker: Optional[str] = None
+    current_lines: List[str] = []
+
+    for line in script.splitlines():
+        m = _DIALOGUE_TURN_RE.match(line)
+        if m:
+            if current_speaker and current_lines:
+                turns.append((current_speaker, " ".join(current_lines).strip()))
+            raw_tag = m.group(1).upper().replace(" ", "_")
+            speaker = "HOST_B" if ("B" in raw_tag or "2" in raw_tag or "۲" in raw_tag) else "HOST_A"
+            current_speaker = speaker
+            current_lines = [m.group(2).strip()]
+        elif current_speaker and line.strip():
+            current_lines.append(line.strip())
+
+    if current_speaker and current_lines:
+        turns.append((current_speaker, " ".join(current_lines).strip()))
+
+    return turns if len(turns) >= 2 else []
+
+
+def strip_dialogue_labels(script: str) -> str:
+    """Remove [HOST_A]: / [HOST_B]: prefixes for single-voice fallback engines."""
+    if not script:
+        return ""
+    return re.sub(
+        r"(?im)^\s*\[(HOST_A|HOST_B|HOST\s*A|HOST\s*B|گوینده\s*[1۱]|گوینده\s*[2۲])\]\s*:\s*",
+        "",
+        script,
+    ).strip()
 
 
 def _flatten_en_speak_markers(script: str) -> str:
@@ -88,9 +131,10 @@ def prepare_audio_script(
 
     script_candidate = post_data.get("audio_script", "").strip()
     if script_candidate and len(script_candidate) > 120:
+        clean_candidate = strip_dialogue_labels(script_candidate)
         if lang == "fa":
-            return fa_cleaner(script_candidate)[:8000]
-        return clean_english_tts_script(script_candidate)[:8000]
+            return fa_cleaner(clean_candidate)[:8000]
+        return clean_english_tts_script(clean_candidate)[:8000]
 
     title = post_data.get("title", "").strip()
     description = post_data.get("description", "").strip()
@@ -515,6 +559,69 @@ def pick_tigel_voice(voices: Optional[List[str]] = None) -> str:
     return random.choice(pool)
 
 
+def pick_tigel_dialogue_pair(voices: Optional[List[str]] = None) -> Tuple[str, str]:
+    """Pick two distinct voices (preferring male+female contrast) for 2-host podcasts."""
+    if voices is not None:
+        pool = [v.strip() for v in voices if v and v.strip()]
+    else:
+        raw_env = os.getenv("TIGEL_TTS_VOICES", "")
+        pool = [v.strip() for v in raw_env.split(",") if v.strip()] if raw_env else list(TIGEL_TTS_VOICES)
+    if len(pool) < 2:
+        v = pool[0] if pool else "arman"
+        return (v, v)
+
+    males = [v for v in pool if v.lower() in ("arman", "mehdi")]
+    females = [v for v in pool if v.lower() in ("sahar", "razieh")]
+    if males and females:
+        pair = [random.choice(males), random.choice(females)]
+        random.shuffle(pair)
+        return (pair[0], pair[1])
+    chosen = random.sample(pool, 2)
+    return (chosen[0], chosen[1])
+
+
+def _make_silence_wav(duration_ms: int = 240, framerate: int = 22050) -> bytes:
+    """Generate a short PCM silence WAV buffer between dialogue speaker turns."""
+    n_frames = max(1, int(framerate * duration_ms / 1000))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(framerate)
+        w.writeframes(b"\x00\x00" * n_frames)
+    return buf.getvalue()
+
+
+def _synthesize_tigel_dialogue(
+    turns: List[Tuple[str, str]],
+    voice_pair: Tuple[str, str],
+) -> Optional[bytes]:
+    """Synthesize a 2-host dialogue using two distinct Tigel voices stitched with pauses."""
+    host_a_voice, host_b_voice = voice_pair
+    print(f"[AudioTTS] Synthesizing 2-host dialogue via Tigel ({host_a_voice} & {host_b_voice}, {len(turns)} turns)...")
+    wav_buffers: List[bytes] = []
+    silence = _make_silence_wav(duration_ms=240)
+
+    for idx, (speaker, raw_text) in enumerate(turns):
+        cleaned_turn = clean_persian_tts_for_tigel(raw_text)
+        if not cleaned_turn:
+            continue
+        voice = host_a_voice if speaker == "HOST_A" else host_b_voice
+        audio_bytes = _synthesize_tigel_tts(cleaned_turn, voice=voice)
+        if not audio_bytes:
+            return None
+        wav = _audio_bytes_to_wav(audio_bytes)
+        if not wav:
+            return None
+        if wav_buffers:
+            wav_buffers.append(silence)
+        wav_buffers.append(wav)
+
+    if not wav_buffers:
+        return None
+    return _stitch_wav_buffers(wav_buffers)
+
+
 def _call_tigel_single_chunk(
     chunk: str,
     voice: str,
@@ -663,17 +770,31 @@ def generate_post_audio(
                 return f"/audio/posts/{slug}-fa.mp3"
 
         if preferred_provider == "tigel":
-            tigel_voice = pick_tigel_voice()
-            audio_bytes = _synthesize_tigel_tts(flat_script, voice=tigel_voice)
-            if audio_bytes:
-                success = _convert_to_mp3(audio_bytes, audio_file)
-                if success and audio_file.exists() and audio_file.stat().st_size > 1000:
-                    size_kb = audio_file.stat().st_size // 1024
-                    print(
-                        f"[AudioTTS] FA Audio generated via Tigel /api/speak "
-                        f"(voice={tigel_voice}): {audio_file.name} ({size_kb} KB)"
-                    )
-                    return f"/audio/posts/{slug}-fa.mp3"
+            dialogue_turns = parse_dialogue_turns(post_data.get("audio_script", ""))
+            if dialogue_turns:
+                voice_pair = pick_tigel_dialogue_pair()
+                audio_bytes = _synthesize_tigel_dialogue(dialogue_turns, voice_pair=voice_pair)
+                if audio_bytes:
+                    success = _convert_to_mp3(audio_bytes, audio_file)
+                    if success and audio_file.exists() and audio_file.stat().st_size > 1000:
+                        size_kb = audio_file.stat().st_size // 1024
+                        print(
+                            f"[AudioTTS] FA 2-Host Dialogue Audio generated via Tigel "
+                            f"({voice_pair[0]} & {voice_pair[1]}): {audio_file.name} ({size_kb} KB)"
+                        )
+                        return f"/audio/posts/{slug}-fa.mp3"
+            else:
+                tigel_voice = pick_tigel_voice()
+                audio_bytes = _synthesize_tigel_tts(flat_script, voice=tigel_voice)
+                if audio_bytes:
+                    success = _convert_to_mp3(audio_bytes, audio_file)
+                    if success and audio_file.exists() and audio_file.stat().st_size > 1000:
+                        size_kb = audio_file.stat().st_size // 1024
+                        print(
+                            f"[AudioTTS] FA Audio generated via Tigel /api/speak "
+                            f"(voice={tigel_voice}): {audio_file.name} ({size_kb} KB)"
+                        )
+                        return f"/audio/posts/{slug}-fa.mp3"
             print("[AudioTTS] Tigel /api/speak failed; falling back to hybrid piper / Nexus...")
             # Re-prepare script with Piper-optimized normalizer for fallback engines
             script = prepare_audio_script(post_data, lang=lang, provider="nexus")

@@ -175,6 +175,82 @@ class TestTigelNormalizationAndTelegramMedia(unittest.TestCase):
         self.assertIn("معماری کنترل‌پلین", caption)
         self.assertLessEqual(len(caption), 1024)
 
+        hook_caption = _build_telegram_caption(
+            "Nginx در برابر Envoy",
+            "مقایسه معماری",
+            "nginx-vs-envoy",
+            ["Nginx", "Envoy"],
+            hook="چرا ۹۰٪ تیم‌ها Proxy اشتباهی انتخاب می‌کنند؟",
+            content_kind="battle",
+        )
+        self.assertIn("چرا ۹۰٪ تیم‌ها", hook_caption)
+        self.assertIn("نبرد معماری", hook_caption)
+
+
+class TestOriginalAndTwoHostPodcast(unittest.TestCase):
+    def test_dialogue_parsing_and_two_host_tigel_tts(self):
+        from pipeline.audio_generator import (
+            parse_dialogue_turns,
+            pick_tigel_dialogue_pair,
+            strip_dialogue_labels,
+        )
+
+        dialogue = (
+            "[HOST_A]: سلام به همه شنوندگان podcast فنی Knowly.\n"
+            "[HOST_B]: امروز سراغ Nginx در برابر Envoy رفتیم.\n"
+            "[HOST_A]: کدوم یکی توی پروداکشن بهتره؟\n"
+            "[HOST_B]: بستگی به نیاز سرویس‌مش و مصرف RAM داره."
+        )
+        turns = parse_dialogue_turns(dialogue)
+        self.assertEqual(len(turns), 4)
+        self.assertEqual(turns[0][0], "HOST_A")
+        self.assertEqual(turns[1][0], "HOST_B")
+        self.assertNotIn("[HOST_A]:", strip_dialogue_labels(dialogue))
+
+        pair = pick_tigel_dialogue_pair(["arman", "mehdi", "sahar", "razieh"])
+        self.assertEqual(len(pair), 2)
+        self.assertNotEqual(pair[0], pair[1])
+
+        wav = _make_silent_wav(frames=2000)
+        called_voices = []
+
+        def fake_synth(script: str, voice=None):
+            called_voices.append(voice)
+            return wav
+
+        post = {"slug": "battle-test", "audio_script": dialogue}
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"TTS_PROVIDER": "tigel"}), patch(
+                "pipeline.audio_generator.pick_tigel_dialogue_pair", return_value=("arman", "sahar")
+            ), patch(
+                "pipeline.audio_generator._synthesize_tigel_tts", side_effect=fake_synth
+            ):
+                rel = generate_post_audio(post, lang="fa", output_dir=Path(tmp))
+
+            self.assertEqual(rel, "/audio/posts/battle-test-fa.mp3")
+            self.assertEqual(called_voices, ["arman", "sahar", "arman", "sahar"])
+
+    def test_pick_next_original_topics_skips_processed(self):
+        from pipeline.db import init_db, record_fetched_article
+        from pipeline.original_generator import pick_next_original_topics
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.db"
+            init_db(db_path=db_path)
+            first = pick_next_original_topics(limit=2, db_path=db_path)
+            self.assertEqual(len(first), 2)
+            self.assertEqual({t["kind"] for t in first}, {"battle", "war_story"})
+
+            record_fetched_article(
+                url=f"original://{first[0]['slug']}",
+                source_name="Knowly Original",
+                original_title=first[0]["title"],
+                db_path=db_path,
+            )
+            second = pick_next_original_topics(limit=1, db_path=db_path)
+            self.assertEqual(len(second), 1)
+            self.assertNotEqual(second[0]["slug"], first[0]["slug"])
+
 
 if __name__ == "__main__":
     unittest.main()

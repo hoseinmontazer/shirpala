@@ -62,6 +62,7 @@ POSTS_FA_DIR = Path(os.getenv("POSTS_FA_DIR", str(BASE_DIR / "blog" / "content" 
 POSTS_EN_DIR = Path(os.getenv("POSTS_EN_DIR", str(BASE_DIR / "blog" / "content" / "en" / "posts")))
 POSTS_OUTPUT_DIR = POSTS_FA_DIR
 DAILY_MAX_POSTS = int(os.getenv("DAILY_MAX_POSTS", "3"))
+ORIGINAL_POSTS_PER_RUN = int(os.getenv("ORIGINAL_POSTS_PER_RUN", "1"))
 AUDIT_MIN_SCORE = int(os.getenv("AUDIT_MIN_SCORE", "75"))
 SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "07:00")  # HH:MM UTC
 
