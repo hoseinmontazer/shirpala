@@ -19,7 +19,7 @@ services:
     depends_on:
       - hugo
     ports:
-      - "1313:80"
+      - "172.18.0.1:3101:80"
     volumes:
       - ./blog/public/:/usr/share/nginx/html:ro
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
