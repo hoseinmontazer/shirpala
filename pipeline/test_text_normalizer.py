@@ -138,3 +138,37 @@ if __name__ == "__main__":
     test_no_latin_left_for_piper()
     test_hybrid_en_markers_survive_purge()
     print("All text_normalizer pronunciation regressions passed.")
+
+
+def test_foreign_script_glitch_is_repaired_or_dropped():
+    from pipeline.text_normalizer import normalize_for_tigel_tts
+
+    out = normalize_for_tigel_tts("یک پ이프‌لاین دو مرحله‌ای")
+    assert "پایپ" in out
+    assert not re.search(r"[가-힯一-鿿]", out)
+
+    out2 = normalize_for_tigel_tts("این سرویس 한글 و 漢字 را نمی‌خواند")
+    assert not re.search(r"[가-힯一-鿿]", out2)
+    assert "سرویس" in out2
+
+    out3 = _n("یک پ이프‌لاین")
+    assert not re.search(r"[가-힯]", out3)
+
+
+def test_episode_spelling_for_tigel():
+    from pipeline.text_normalizer import normalize_for_tigel_tts
+
+    out = normalize_for_tigel_tts("در این اپیزود و اپیزودهای بعدی. Episode 3 و episodes")
+    assert "اپیزود" not in out
+    assert out.count("ایپیسود") >= 3
+    assert "ایپیسودهای" in out or "ایپیسود‌های" in out or "ایپیسود های" in out
+    assert not re.search(r"[A-Za-z]", out)
+
+
+def test_kalbod_shekafi_gets_zwnj_and_keeps_its_letters_for_tigels_damma_rule():
+    from pipeline.text_normalizer import normalize_for_tigel_tts
+
+    for src in ("کالبدشکافی عمیق", "کالبد شکافی عمیق", "کالبد\u200cشکافی عمیق", "کالبدشکافی‌ها"):
+        assert normalize_for_tigel_tts(src).startswith("کالبد\u200cشکافی"), src
+    # plain «کالبد» is untouched so the kalbod-persian rule still matches it
+    assert normalize_for_tigel_tts("کالبد معماری").startswith("کالبد معماری")

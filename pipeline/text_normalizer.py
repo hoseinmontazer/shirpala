@@ -879,6 +879,8 @@ def normalize_mixed_persian_english_text(
     if not text:
         return ""
 
+    text = strip_foreign_script_glitches(text)
+
     # Step 1: Strip code fences, markdown syntax, links, and HTML
     text = re.sub(r'```[\s\S]*?```', '', text)
     text = re.sub(r'`[^`]*`', '', text)
@@ -980,6 +982,8 @@ def normalize_mixed_persian_english_text(
 # Clean Persian phonetic spellings for Tigel's Persian voices (arman, mehdi, sahar, razieh),
 # which mispronounce raw English tech words & acronyms.
 _TIGEL_EN_TO_FA = {
+    "episode": "ایپیسود",
+    "episodes": "ایپیسودها",
     "nginx": "انجین‌ایکس",
     "envoy": "انوی",
     "caddy": "کدی",
@@ -1044,7 +1048,58 @@ _TIGEL_EN_TO_FA = {
     "server": "سرور",
     "servers": "سرورها",
     "platform": "پلتفرم",
+    "zero-downtime": "زیرو داون‌تایم",
+    "zero downtime": "زیرو داون‌تایم",
+    "downtime": "داون‌تایم",
+    "compose": "کامپوز",
+    "crash": "کرش",
+    "crashes": "کرش‌ها",
+    "ingress": "اینگرس",
+    "reverse proxy": "ریورس پراکسی",
+    "proxy": "پراکسی",
+    "load balancer": "لودبالانسر",
+    "throughput": "تروپوت",
+    "latency": "لیتنسی",
+    "healthcheck": "هلث‌چک",
+    "health check": "هلث‌چک",
+    "rolling update": "رولینگ آپدیت",
+    "canary": "کنری",
+    "helm": "هلم",
+    "cilium": "سیلیوم",
+    "istio": "ایستیو",
+    "argocd": "آرگو سی‌دی",
+    "gitlab": "گیت‌لب",
+    "github": "گیت‌هاب",
+    "ansible": "انسیبل",
+    "yaml": "یامل",
+    "json": "جیسون",
+    "sqlite": "اس‌کیو‌لایت",
 }
+
+
+# Stray foreign-script characters (Hangul, CJK, kana, Cyrillic, Indic, Thai…) occasionally leak
+# into LLM-written scripts, e.g. «پ이프‌لاین». TTS reads them as garbage or skips them.
+_FOREIGN_SCRIPT_RE = re.compile(
+    r"[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af"
+    r"\u0400-\u04ff\u0900-\u0dff\u0e00-\u0e7f]+"
+)
+# Known leaks whose intended word is unambiguous (checked before the generic strip).
+_FOREIGN_SCRIPT_REPAIRS = {
+    "پ이프": "پایپ",
+}
+
+
+def strip_foreign_script_glitches(text: str) -> str:
+    """Repair known glitches, then drop any remaining stray foreign-script characters."""
+    if not text:
+        return text
+    for bad, good in _FOREIGN_SCRIPT_REPAIRS.items():
+        text = text.replace(bad, good)
+    found = _FOREIGN_SCRIPT_RE.findall(text)
+    if found:
+        print(f"[TextNormalizer] Dropped stray foreign-script text before TTS: {sorted(set(found))[:5]}")
+        text = _FOREIGN_SCRIPT_RE.sub("", text)
+    return text
 
 
 def normalize_for_tigel_tts(text: str) -> str:
@@ -1063,6 +1118,8 @@ def normalize_for_tigel_tts(text: str) -> str:
     if not text:
         return ""
 
+    text = strip_foreign_script_glitches(text)
+
     # 1. Strip code blocks, markdown links, URLs, HTML, and symbols
     text = re.sub(r"```[\s\S]*?```", "", text)
     text = re.sub(r"`([^`]*)`", r"\1", text)
@@ -1078,6 +1135,15 @@ def normalize_for_tigel_tts(text: str) -> str:
     text = re.sub(r"<[^>]+>", "", text)
     text = strip_english_parentheticals(text)
     text = re.sub(r"[#*_\(\)\[\]\{\}<>\"']", " ", text)
+
+    # «اپیزود» is read unstably by Tigel (اپیزود / آپیزود / اوپیزود across runs and voices).
+    # Chosen by ear on both voices: «ایپیسود» is the closest stable reading. Display text is untouched.
+    text = _replace_fa_stem(text, "اپیزود", "ایپیسود")
+
+    # «کالبدشکافی» is unstable as one word or with a space. Chosen by ear (razieh): with ZWNJ
+    # «کالبد‌شکافی» — Tigel's own `kalbod-persian` rule then adds the damma (کالبُد). Do NOT respell
+    # the letters here, that would bypass the rule. Display text is untouched.
+    text = re.sub(r"کالبد[\u200c ]?شکافی", "کالبد\u200cشکافی", text)
 
     # 2. Replace explicit Tigel English->Persian tech map first
     sorted_keys = sorted(_TIGEL_EN_TO_FA.keys(), key=len, reverse=True)

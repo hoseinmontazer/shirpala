@@ -37,7 +37,7 @@ else:
 # falling back to NexusLLM (/v1/audio/speech) and Edge Neural.
 TTS_ENABLED = os.getenv("TTS_ENABLED", "true").lower() in ("true", "1", "yes")
 TTS_PROVIDER = os.getenv("TTS_PROVIDER", "tigel").lower()  # "tigel" | "nexus" | "edge"
-TIGEL_TTS_URL = os.getenv("TIGEL_TTS_URL", "https://api.tigel.ir").rstrip("/")
+TIGEL_TTS_URL = os.getenv("TIGEL_TTS_URL", "https://api.tigen.ir").rstrip("/")
 TIGEL_TTS_API_KEY = os.getenv("TIGEL_TTS_API_KEY", "").strip()
 _raw_tigel_voices = os.getenv("TIGEL_TTS_VOICES", "arman,mehdi,sahar,razieh")
 TIGEL_TTS_VOICES = [v.strip() for v in _raw_tigel_voices.split(",") if v.strip()] or ["arman", "mehdi", "sahar", "razieh"]

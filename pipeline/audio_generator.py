@@ -29,6 +29,7 @@ from .config import (
     TTS_PROVIDER,
     AUDIO_OUTPUT_DIR,
 )
+from . import tts_quality
 from .text_normalizer import (
     EN_SPEAK_MARKER_RE,
     normalize_for_tigel_tts,
@@ -680,16 +681,34 @@ def _synthesize_tigel_tts(script: str, voice: Optional[str] = None) -> Optional[
     chunks = _split_into_chunks(script, max_chunk_chars=360)
     print(f"[AudioTTS] Processing {len(chunks)} speech chunk(s) via Tigel /api/speak (voice={chosen_voice})...")
 
+    quality_loop = tts_quality.is_enabled()
+    if quality_loop:
+        print("[AudioTTS] TTS_QUALITY_LOOP on: Qwen phonetic rewrite + Whisper verification per chunk.")
+        tts_quality.reset_stats()
+
+    def _tigel_call(text: str) -> Optional[bytes]:
+        wb_ = _call_tigel_single_chunk(text, voice=chosen_voice)
+        if not wb_:
+            time.sleep(0.4)
+            wb_ = _call_tigel_single_chunk(text, voice=chosen_voice)
+        return wb_
+
     audio_buffers: List[Optional[bytes]] = [None] * len(chunks)
     for idx, ch in enumerate(chunks):
-        wb = _call_tigel_single_chunk(ch, voice=chosen_voice)
-        if not wb:
-            time.sleep(0.4)
+        if quality_loop:
+            wb = tts_quality.synthesize_chunk(ch, call_tts=_tigel_call)
+        else:
             wb = _call_tigel_single_chunk(ch, voice=chosen_voice)
+            if not wb:
+                time.sleep(0.4)
+                wb = _call_tigel_single_chunk(ch, voice=chosen_voice)
         if not wb:
             print(f"[AudioTTS] Warning: Chunk {idx + 1}/{len(chunks)} failed on Tigel (voice={chosen_voice}).")
             return None
         audio_buffers[idx] = wb
+
+    if quality_loop:
+        print(f"[AudioTTS] Quality loop summary: {tts_quality.stats_summary()}")
 
     if len(audio_buffers) == 1:
         return audio_buffers[0]

@@ -66,8 +66,9 @@ class TestTigelTTS(unittest.TestCase):
         with patch.dict(
             os.environ,
             {
-                "TIGEL_TTS_URL": "https://api.tigel.ir",
+                "TIGEL_TTS_URL": "https://api.tigen.ir",
                 "TIGEL_TTS_API_KEY": "sts_app_test_key",
+                "TTS_QUALITY_LOOP": "false",  # loop is on by default; this test counts raw Tigel calls
             },
         ), patch("urllib.request.build_opener", return_value=FakeOpener()):
             out = _synthesize_tigel_tts(long_text, voice="sahar")
@@ -76,7 +77,7 @@ class TestTigelTTS(unittest.TestCase):
         self.assertTrue(out.startswith(b"RIFF"))
         self.assertGreaterEqual(len(calls), 2)
         for c in calls:
-            self.assertEqual(c["url"], "https://api.tigel.ir/api/speak")
+            self.assertEqual(c["url"], "https://api.tigen.ir/api/speak")
             self.assertEqual(c["body"]["voice"], "sahar")
             headers_lower = {k.lower(): v for k, v in c["headers"].items()}
             self.assertEqual(headers_lower.get("x-api-key"), "sts_app_test_key")
