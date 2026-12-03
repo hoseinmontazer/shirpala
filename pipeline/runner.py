@@ -3,6 +3,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
 from .config import DAILY_MAX_POSTS, ORIGINAL_POSTS_PER_RUN, SCHEDULE_TIME, AUDIT_MIN_SCORE, TTS_ENABLED, LLM_PROVIDER, TELEGRAM_ENABLED, TELEGRAM_SEND_QUIZ
 from .db import init_db, get_stats, get_published_counts_by_source, get_fetched_candidates
 from .fetcher import fetch_new_articles, select_diverse_articles, enrich_with_source_metadata
