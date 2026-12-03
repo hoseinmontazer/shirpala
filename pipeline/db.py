@@ -37,7 +37,39 @@ def init_db(db_path: Optional[Path] = None):
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_articles_url ON articles(url)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_articles_status ON articles(status)")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS schedule_slots (
+                slot TEXT PRIMARY KEY,
+                started_at TIMESTAMP NOT NULL
+            )
+        """)
         conn.commit()
+
+def slot_already_started(slot_key: str, db_path: Optional[Path] = None) -> bool:
+    """True if this named schedule slot already fired today (key includes the date)."""
+    try:
+        with get_connection(db_path) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM schedule_slots WHERE slot = ? LIMIT 1", (slot_key,)
+            ).fetchone()
+        return row is not None
+    except Exception:
+        return False
+
+def mark_slot_started(slot_key: str, db_path: Optional[Path] = None):
+    """Record that a schedule slot fired; drop stale rows older than 3 days."""
+    try:
+        with get_connection(db_path) as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO schedule_slots (slot, started_at) VALUES (?, CURRENT_TIMESTAMP)",
+                (slot_key,),
+            )
+            conn.execute(
+                "DELETE FROM schedule_slots WHERE started_at < datetime('now', '-3 days')"
+            )
+            conn.commit()
+    except Exception as e:
+        print(f"⚠️ Could not mark schedule slot {slot_key}: {e}")
 
 def is_url_processed(url: str, db_path: Optional[Path] = None) -> bool:
     """Check if the given article URL was already fetched/processed."""

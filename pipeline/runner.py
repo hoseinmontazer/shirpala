@@ -3,9 +3,9 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
-from .config import DAILY_MAX_POSTS, ORIGINAL_POSTS_PER_RUN, SCHEDULE_TIME, AUDIT_MIN_SCORE, TTS_ENABLED, LLM_PROVIDER, TELEGRAM_ENABLED, TELEGRAM_SEND_QUIZ
-from .db import init_db, get_stats, get_published_counts_by_source, get_fetched_candidates
+from typing import Any, Dict, List, Optional, Tuple
+from .config import DAILY_MAX_POSTS, ORIGINAL_POSTS_PER_RUN, SCHEDULE_TIME, SCHEDULE_TIMES, RUN_ON_STARTUP, SLOT_CATCHUP_MAX_HOURS, AUDIT_MIN_SCORE, TTS_ENABLED, LLM_PROVIDER, TELEGRAM_ENABLED, TELEGRAM_SEND_QUIZ, DB_PATH
+from .db import init_db, get_stats, get_published_counts_by_source, get_fetched_candidates, slot_already_started, mark_slot_started
 from .fetcher import fetch_new_articles, select_diverse_articles, enrich_with_source_metadata
 from .translator import translate_article
 from .original_generator import pick_next_original_topics, generate_original_post
@@ -101,7 +101,12 @@ def _process_prepared_post(
     return False, True
 
 
-def run_pipeline(limit: int = DAILY_MAX_POSTS, enable_tts: bool = TTS_ENABLED):
+def run_pipeline(
+    limit: int = DAILY_MAX_POSTS,
+    enable_tts: bool = TTS_ENABLED,
+    send_quiz: bool = True,
+    skip_original: bool = False,
+):
     """Execute one complete cycle of original authoring, fetching, translating, auditing, and publishing."""
     print("=" * 60)
     print(f"🚀 Shirpala Pipeline Started at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
@@ -115,7 +120,7 @@ def run_pipeline(limit: int = DAILY_MAX_POSTS, enable_tts: bool = TTS_ENABLED):
     processed_count = 0
 
     # Part A: Original high-engagement posts (A vs B / 3AM War Story + 2-host podcast)
-    orig_quota = min(max(0, ORIGINAL_POSTS_PER_RUN), limit)
+    orig_quota = 0 if skip_original else min(max(0, ORIGINAL_POSTS_PER_RUN), limit)
     original_topics = pick_next_original_topics(limit=orig_quota) if orig_quota > 0 else []
     for topic in original_topics:
         processed_count += 1
@@ -183,7 +188,7 @@ def run_pipeline(limit: int = DAILY_MAX_POSTS, enable_tts: bool = TTS_ENABLED):
             print("ℹ️ No new unread articles found across sources.")
 
     # Part C: Interactive Telegram Technical Quiz (sendPoll)
-    if TELEGRAM_ENABLED and TELEGRAM_SEND_QUIZ:
+    if TELEGRAM_ENABLED and TELEGRAM_SEND_QUIZ and send_quiz:
         try:
             quiz = generate_daily_quiz()
             if quiz:
@@ -203,18 +208,61 @@ def run_pipeline(limit: int = DAILY_MAX_POSTS, enable_tts: bool = TTS_ENABLED):
     print(f"  • Flagged (Draft): {flagged_count}")
     print("=" * 60)
 
-def run_scheduled_daemon(schedule_time: str = SCHEDULE_TIME):
-    """Run pipeline daily at the designated time (e.g. 07:00 UTC)."""
-    print(f"⏰ Shirpala Daily Daemon active. Scheduled daily at {schedule_time} UTC.")
-    print("Running initial execution on startup...")
-    run_pipeline()
+def run_scheduled_daemon(schedule_times: Optional[List[str]] = None):
+    """Run the pipeline across several UTC time slots each day (spread publishing).
+
+    - First slot publishes the day's original post; every other slot one source post.
+    - Last slot also sends the daily quiz.
+    - Slots are tracked per-date in the DB, so a container restart never double-posts.
+    - Missed slots (container was down) catch up on the next tick, same day.
+    """
+    if not schedule_times:
+        schedule_times = SCHEDULE_TIMES or [SCHEDULE_TIME]
+    schedule_times = sorted({t.strip() for t in schedule_times if t.strip()})
+    last_idx = len(schedule_times) - 1
+    print(f"⏰ Shirpala Multi-Slot Daemon active: {', '.join(schedule_times)} UTC "
+          f"({len(schedule_times)} posts/day + daily quiz).")
+    init_db()
+
+    if RUN_ON_STARTUP:
+        print("Running startup warm-up (1 source post, no original, no quiz)...")
+        try:
+            run_pipeline(limit=1, skip_original=True, send_quiz=False)
+        except Exception as e:
+            print(f"❌ Startup warm-up error: {e}")
 
     while True:
-        now_time = datetime.utcnow().strftime("%H:%M")
-        if now_time == schedule_time:
-            print(f"\n⏰ Triggering daily scheduled run at {now_time} UTC...")
-            run_pipeline()
-            time.sleep(65)
+        now = datetime.utcnow()
+        now_minutes = now.hour * 60 + now.minute
+        today = now.strftime("%Y-%m-%d")
+        for idx, slot in enumerate(schedule_times):
+            try:
+                sh, sm = (int(x) for x in slot.split(":"))
+            except ValueError:
+                print(f"⚠️ Ignoring malformed slot time: {slot}")
+                continue
+            if sh * 60 + sm > now_minutes:
+                continue
+            slot_key = f"{today}-{idx}"
+            if slot_already_started(slot_key, DB_PATH):
+                continue
+            age_hours = (now_minutes - (sh * 60 + sm)) / 60.0
+            if age_hours > SLOT_CATCHUP_MAX_HOURS:
+                print(f"⏭️ Slot {idx + 1}/{len(schedule_times)} at {slot} UTC is {age_hours:.1f}h old — dropping (no catch-up).")
+                mark_slot_started(slot_key, DB_PATH)
+                continue
+            print(f"\n⏰ Slot {idx + 1}/{len(schedule_times)} due at {slot} UTC "
+                  f"(now {now.strftime('%H:%M')} UTC) — running.")
+            mark_slot_started(slot_key, DB_PATH)
+            try:
+                run_pipeline(
+                    limit=1,
+                    skip_original=(idx != 0),
+                    send_quiz=(idx == last_idx),
+                )
+            except Exception as e:
+                print(f"❌ Scheduled slot error: {e}")
+            break  # re-scan from the top after a slot run
         time.sleep(30)
 
 def audit_single_file(file_path_str: str):
@@ -285,8 +333,9 @@ def main():
     run_parser.add_argument("--no-tts", action="store_true", help="Disable audio TTS generation")
 
     # Command: schedule (daemon)
-    sched_parser = subparsers.add_parser("schedule", help="Run continuously as a daily daemon")
-    sched_parser.add_argument("--time", type=str, default=SCHEDULE_TIME, help="Daily time in HH:MM UTC")
+    sched_parser = subparsers.add_parser("schedule", help="Run continuously across daily time slots")
+    sched_parser.add_argument("--time", type=str, default=None, help="Daily time in HH:MM UTC (single slot)")
+    sched_parser.add_argument("--times", type=str, default=None, help="Comma-separated HH:MM UTC slots, e.g. 08:30,11:30,14:30,17:00,18:00")
 
     # Command: audit-file
     audit_parser = subparsers.add_parser("audit-file", help="Audit an existing markdown file")
@@ -310,7 +359,13 @@ def main():
         enable_tts = not getattr(args, "no_tts", False)
         run_pipeline(limit=limit, enable_tts=enable_tts)
     elif args.command == "schedule":
-        run_scheduled_daemon(args.time)
+        if getattr(args, "times", None):
+            times = [t for t in args.times.split(",") if t.strip()]
+        elif getattr(args, "time", None):
+            times = [args.time]
+        else:
+            times = None  # fall back to config SCHEDULE_TIMES / SCHEDULE_TIME
+        run_scheduled_daemon(times)
     elif args.command == "audit-file":
         audit_single_file(args.file)
     elif args.command == "transcribe":

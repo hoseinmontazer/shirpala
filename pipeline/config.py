@@ -64,7 +64,10 @@ POSTS_OUTPUT_DIR = POSTS_FA_DIR
 DAILY_MAX_POSTS = int(os.getenv("DAILY_MAX_POSTS", "3"))
 ORIGINAL_POSTS_PER_RUN = int(os.getenv("ORIGINAL_POSTS_PER_RUN", "1"))
 AUDIT_MIN_SCORE = int(os.getenv("AUDIT_MIN_SCORE", "75"))
-SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "07:00")  # HH:MM UTC
+SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "07:00")  # HH:MM UTC (legacy single-slot)
+SCHEDULE_TIMES = [s.strip() for s in os.getenv("SCHEDULE_TIMES", "").split(",") if s.strip()]  # HH:MM UTC list; empty = legacy. Original post in first slot, quiz in last.
+RUN_ON_STARTUP = os.getenv("RUN_ON_STARTUP", "true").lower() in ("true", "1", "yes")  # one-post warm-up run when container starts
+SLOT_CATCHUP_MAX_HOURS = int(os.getenv("SLOT_CATCHUP_MAX_HOURS", "4"))  # missed slots older than this are dropped, not replayed
 
 # Hugo Configuration
 HUGO_SITE_DIR = BASE_DIR / "blog"
