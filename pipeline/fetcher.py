@@ -1,10 +1,11 @@
 import urllib.request
 import urllib.error
 import xml.etree.ElementTree as ET
+import random
 import re
 import yaml
 from html import unescape
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 from pathlib import Path
 from .config import SOURCES_FILE
 from .db import is_url_processed, record_fetched_article
@@ -198,10 +199,88 @@ def parse_feed(xml_text: str, source: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     return items
 
+def enrich_with_source_metadata(articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Attach source_category and default_tags from sources.yaml to candidate dicts."""
+    source_map = {s["name"]: s for s in load_sources()}
+    for item in articles:
+        src = source_map.get(item.get("source_name", ""), {})
+        item.setdefault("source_category", src.get("category", "تکنولوژی و دواپس"))
+        item.setdefault("default_tags", src.get("default_tags", []))
+    return articles
+
+
+def select_diverse_articles(
+    candidates: List[Dict[str, Any]],
+    limit: int,
+    published_counts: Optional[Dict[str, int]] = None,
+    max_per_source: int = 1,
+) -> List[Dict[str, Any]]:
+    """
+    Select up to `limit` articles while maximizing source diversity.
+
+    Pass 1: round-robin across sources (least-published first, random tie-break),
+    taking at most `max_per_source` per source.
+    Pass 2: if fewer than `limit` articles were selected, fill remaining slots
+    round-robin from leftover candidates.
+    """
+    if not candidates or limit <= 0:
+        return []
+
+    counts = published_counts or {}
+    buckets: Dict[str, List[Dict[str, Any]]] = {}
+    seen_urls = set()
+    for item in candidates:
+        url = (item.get("url") or "").strip()
+        if url and url in seen_urls:
+            continue
+        if url:
+            seen_urls.add(url)
+        src = item.get("source_name", "Unknown")
+        buckets.setdefault(src, []).append(item)
+
+    ordered_sources = sorted(
+        buckets.keys(),
+        key=lambda s: (counts.get(s, 0), random.random()),
+    )
+
+    selected: List[Dict[str, Any]] = []
+    per_source_taken: Dict[str, int] = {s: 0 for s in ordered_sources}
+
+    # Pass 1: enforce max_per_source (default 1 per source for maximum daily diversity)
+    while len(selected) < limit:
+        progressed = False
+        for src in ordered_sources:
+            if len(selected) >= limit:
+                break
+            if per_source_taken[src] >= max_per_source or not buckets[src]:
+                continue
+            selected.append(buckets[src].pop(0))
+            per_source_taken[src] += 1
+            progressed = True
+        if not progressed:
+            break
+
+    # Pass 2: backfill if fewer than `limit` distinct sources had articles
+    while len(selected) < limit:
+        progressed = False
+        for src in ordered_sources:
+            if len(selected) >= limit:
+                break
+            if not buckets[src]:
+                continue
+            selected.append(buckets[src].pop(0))
+            progressed = True
+        if not progressed:
+            break
+
+    return selected
+
+
 def fetch_new_articles(limit_per_source: int = 3) -> List[Dict[str, Any]]:
     """Fetch high-signal candidate articles from curated engineering sources."""
-    sources = load_sources()
-    new_articles = []
+    sources = list(load_sources())
+    random.shuffle(sources)
+    per_source_items: List[List[Dict[str, Any]]] = []
 
     for source in sources:
         if not source.get("enabled", True):
@@ -211,7 +290,7 @@ def fetch_new_articles(limit_per_source: int = 3) -> List[Dict[str, Any]]:
             xml_text = fetch_feed_xml(source["url"])
             parsed_items = parse_feed(xml_text, source)
 
-            source_count = 0
+            source_items = []
             for item in parsed_items:
                 if is_url_processed(item["url"]):
                     continue
@@ -225,13 +304,27 @@ def fetch_new_articles(limit_per_source: int = 3) -> List[Dict[str, Any]]:
                     original_published=item["published"]
                 )
                 item["article_id"] = article_id
-                new_articles.append(item)
-                source_count += 1
-                if source_count >= limit_per_source:
+                source_items.append(item)
+                if len(source_items) >= limit_per_source:
                     break
 
-            print(f"[Fetcher] Found {source_count} high-quality candidate(s) from {source['name']}")
+            if source_items:
+                per_source_items.append(source_items)
+            print(f"[Fetcher] Found {len(source_items)} high-quality candidate(s) from {source['name']}")
         except Exception as e:
             print(f"[Fetcher] Error fetching {source['name']}: {e}")
+
+    # Interleave round-robin across sources so callers never get all items from one source first
+    new_articles: List[Dict[str, Any]] = []
+    idx = 0
+    while True:
+        added = False
+        for bucket in per_source_items:
+            if idx < len(bucket):
+                new_articles.append(bucket[idx])
+                added = True
+        if not added:
+            break
+        idx += 1
 
     return new_articles

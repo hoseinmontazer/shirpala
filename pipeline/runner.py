@@ -4,8 +4,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 from .config import DAILY_MAX_POSTS, SCHEDULE_TIME, AUDIT_MIN_SCORE, TTS_ENABLED, LLM_PROVIDER
-from .db import init_db, get_stats
-from .fetcher import fetch_new_articles
+from .db import init_db, get_stats, get_published_counts_by_source, get_fetched_candidates
+from .fetcher import fetch_new_articles, select_diverse_articles, enrich_with_source_metadata
 from .translator import translate_article
 from .auditor import audit_and_clean_post
 from .publisher import publish_post
@@ -22,16 +22,23 @@ def run_pipeline(limit: int = DAILY_MAX_POSTS, enable_tts: bool = TTS_ENABLED):
 
     init_db()
 
-    # Step 1: Fetch new candidate articles
+    # Step 1: Fetch new candidate articles + reuse any unpublished FETCHED backlog
     print("\n[Step 1/5] Fetching new articles from configured sources...")
-    articles = fetch_new_articles(limit_per_source=2)
-    if not articles:
+    new_articles = fetch_new_articles(limit_per_source=2)
+    backlog_articles = enrich_with_source_metadata(get_fetched_candidates(limit=40))
+    candidates = new_articles + backlog_articles
+    if not candidates:
         print("ℹ️ No new unread articles found across sources.")
         return
 
-    # Limit to daily quota
-    selected_articles = articles[:limit]
-    print(f"✅ Selected {len(selected_articles)} article(s) for processing today.\n")
+    published_counts = get_published_counts_by_source()
+    selected_articles = select_diverse_articles(
+        candidates,
+        limit=limit,
+        published_counts=published_counts,
+        max_per_source=1,
+    )
+    print(f"✅ Selected {len(selected_articles)} diverse article(s) for processing today.\n")
 
     published_count = 0
     flagged_count = 0

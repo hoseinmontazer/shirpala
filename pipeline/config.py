@@ -33,10 +33,14 @@ else:
     LLM_PROVIDER = "mock"
 
 # Audio & TTS Configuration
-# Primary path on production: NexusLLM (/v1/audio/speech) with fish-speech or piper.
-# "edge" remains an optional studio Neural fallback (Farid/Dilara).
+# Primary path on production: Tigel (/api/speak) with random voice rotation,
+# falling back to NexusLLM (/v1/audio/speech) and Edge Neural.
 TTS_ENABLED = os.getenv("TTS_ENABLED", "true").lower() in ("true", "1", "yes")
-TTS_PROVIDER = os.getenv("TTS_PROVIDER", "nexus").lower()  # "nexus" | "edge"
+TTS_PROVIDER = os.getenv("TTS_PROVIDER", "tigel").lower()  # "tigel" | "nexus" | "edge"
+TIGEL_TTS_URL = os.getenv("TIGEL_TTS_URL", "https://api.tigel.ir").rstrip("/")
+TIGEL_TTS_API_KEY = os.getenv("TIGEL_TTS_API_KEY", "").strip()
+_raw_tigel_voices = os.getenv("TIGEL_TTS_VOICES", "arman,mehdi,sahar,razieh")
+TIGEL_TTS_VOICES = [v.strip() for v in _raw_tigel_voices.split(",") if v.strip()] or ["arman", "mehdi", "sahar", "razieh"]
 # Prefer fish-speech when the Nexus host has it healthy; piper is the reliable FA fallback.
 TTS_MODEL = os.getenv("TTS_MODEL", "fish-speech")
 TTS_FALLBACK_MODEL = os.getenv("TTS_FALLBACK_MODEL", "piper")

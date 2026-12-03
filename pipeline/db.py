@@ -118,3 +118,40 @@ def get_stats(db_path: Optional[Path] = None) -> Dict[str, int]:
         cursor.execute("SELECT status, count(*) as cnt FROM articles GROUP BY status")
         counts = {row["status"]: row["cnt"] for row in cursor.fetchall()}
         return counts
+
+
+def get_published_counts_by_source(db_path: Optional[Path] = None) -> Dict[str, int]:
+    """Retrieve count of published articles per source for fair rotation."""
+    with get_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT source_name, count(*) as cnt FROM articles WHERE status = 'PUBLISHED' GROUP BY source_name"
+        )
+        return {row["source_name"]: row["cnt"] for row in cursor.fetchall()}
+
+
+def get_fetched_candidates(limit: int = 30, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Retrieve previously fetched but not yet translated/published articles."""
+    with get_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT id, url, source_name, original_title, original_summary, original_published
+            FROM articles
+            WHERE status = 'FETCHED'
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        return [
+            {
+                "article_id": row["id"],
+                "url": row["url"],
+                "source_name": row["source_name"],
+                "title": row["original_title"],
+                "summary": row["original_summary"] or "",
+                "published": row["original_published"] or "",
+            }
+            for row in cursor.fetchall()
+        ]

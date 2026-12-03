@@ -4,6 +4,7 @@ import io
 import time
 import wave
 import json
+import random
 import shutil
 import tempfile
 import subprocess
@@ -15,6 +16,9 @@ from typing import Dict, Any, Optional, List
 from .config import (
     NEXUSLLM_BASE_URL,
     NEXUSLLM_API_KEY,
+    TIGEL_TTS_URL,
+    TIGEL_TTS_API_KEY,
+    TIGEL_TTS_VOICES,
     TTS_ENABLED,
     TTS_MODEL,
     TTS_FALLBACK_MODEL,
@@ -39,7 +43,10 @@ def clean_persian_tts_script(text: str) -> str:
 
 def _flatten_en_speak_markers(script: str) -> str:
     """Replace ⟦EN:word⟧ with the bare English word (fallback / browser-friendly)."""
-    return EN_SPEAK_MARKER_RE.sub(lambda m: m.group(1).strip(), script or "")
+    out = script or ""
+    while EN_SPEAK_MARKER_RE.search(out):
+        out = EN_SPEAK_MARKER_RE.sub(lambda m: m.group(1).strip(), out)
+    return out
 
 
 def _script_has_en_segments(script: str) -> bool:
@@ -483,6 +490,102 @@ def _synthesize_hybrid_piper(script: str) -> Optional[bytes]:
     return _stitch_wav_buffers(wav_buffers)
 
 
+def pick_tigel_voice(voices: Optional[List[str]] = None) -> str:
+    """Randomly select a speaker voice from configured Tigel TTS voices."""
+    if voices is not None:
+        pool = [v.strip() for v in voices if v and v.strip()]
+    else:
+        raw_env = os.getenv("TIGEL_TTS_VOICES", "")
+        pool = [v.strip() for v in raw_env.split(",") if v.strip()] if raw_env else list(TIGEL_TTS_VOICES)
+    if not pool:
+        pool = ["arman", "mehdi", "sahar", "razieh"]
+    return random.choice(pool)
+
+
+def _call_tigel_single_chunk(
+    chunk: str,
+    voice: str,
+    timeout: int = 45,
+) -> Optional[bytes]:
+    """Call Tigel POST /api/speak for a single text chunk."""
+    base_url = os.getenv("TIGEL_TTS_URL", TIGEL_TTS_URL).rstrip("/")
+    api_key = os.getenv("TIGEL_TTS_API_KEY", TIGEL_TTS_API_KEY).strip()
+    if not base_url or not api_key:
+        return None
+
+    endpoint = f"{base_url}/api/speak"
+    payload = {
+        "text": chunk,
+        "voice": voice,
+    }
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "X-API-Key": api_key,
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            audio_bytes = resp.read()
+            if not _is_audio_bytes(audio_bytes):
+                preview = audio_bytes[:180].decode("utf-8", errors="replace")
+                print(f"[AudioTTS] Tigel non-audio response (voice={voice}): {preview}")
+                return None
+            return audio_bytes
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read()[:240].decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        print(f"[AudioTTS] Tigel HTTP {e.code} (voice={voice}): {body}")
+        return None
+    except Exception as e:
+        print(f"[AudioTTS] Tigel chunk call error (voice={voice}): {e}")
+        return None
+
+
+def _synthesize_tigel_tts(script: str, voice: Optional[str] = None) -> Optional[bytes]:
+    """Synthesize Persian speech via Tigel /api/speak using a randomly chosen voice."""
+    api_key = os.getenv("TIGEL_TTS_API_KEY", TIGEL_TTS_API_KEY).strip()
+    if not api_key:
+        print("[AudioTTS] TIGEL_TTS_API_KEY is not set; skipping Tigel TTS.")
+        return None
+
+    chosen_voice = voice or pick_tigel_voice()
+    chunks = _split_into_chunks(script, max_chunk_chars=360)
+    print(f"[AudioTTS] Processing {len(chunks)} speech chunk(s) via Tigel /api/speak (voice={chosen_voice})...")
+
+    audio_buffers: List[Optional[bytes]] = [None] * len(chunks)
+    for idx, ch in enumerate(chunks):
+        wb = _call_tigel_single_chunk(ch, voice=chosen_voice)
+        if not wb:
+            time.sleep(0.4)
+            wb = _call_tigel_single_chunk(ch, voice=chosen_voice)
+        if not wb:
+            print(f"[AudioTTS] Warning: Chunk {idx + 1}/{len(chunks)} failed on Tigel (voice={chosen_voice}).")
+            return None
+        audio_buffers[idx] = wb
+
+    if len(audio_buffers) == 1:
+        return audio_buffers[0]
+
+    if all(w.startswith(b"RIFF") for w in audio_buffers):
+        return _stitch_wav_buffers(audio_buffers)
+
+    wav_buffers = []
+    for w in audio_buffers:
+        wav = _audio_bytes_to_wav(w)
+        if not wav:
+            return None
+        wav_buffers.append(wav)
+    return _stitch_wav_buffers(wav_buffers)
+
+
 def _synthesize_edge_tts(script: str, output_mp3: Path, lang: str = "fa", voice: Optional[str] = None) -> bool:
     """Synthesize speech using Microsoft Azure Neural voices for studio-grade human quality."""
     try:
@@ -545,6 +648,20 @@ def generate_post_audio(
                 size_kb = audio_file.stat().st_size // 1024
                 print(f"[AudioTTS] FA Studio Audio generated: {audio_file.name} ({size_kb} KB)")
                 return f"/audio/posts/{slug}-fa.mp3"
+
+        if preferred_provider == "tigel":
+            tigel_voice = pick_tigel_voice()
+            audio_bytes = _synthesize_tigel_tts(flat_script, voice=tigel_voice)
+            if audio_bytes:
+                success = _convert_to_mp3(audio_bytes, audio_file)
+                if success and audio_file.exists() and audio_file.stat().st_size > 1000:
+                    size_kb = audio_file.stat().st_size // 1024
+                    print(
+                        f"[AudioTTS] FA Audio generated via Tigel /api/speak "
+                        f"(voice={tigel_voice}): {audio_file.name} ({size_kb} KB)"
+                    )
+                    return f"/audio/posts/{slug}-fa.mp3"
+            print("[AudioTTS] Tigel /api/speak failed; falling back to hybrid piper / Nexus...")
 
         # Preferred: hybrid piper stitches EN loanwords with English voice
         if has_en_loanwords:

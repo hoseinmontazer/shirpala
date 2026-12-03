@@ -43,7 +43,10 @@ services:
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
       - LLM_PROVIDER=${LLM_PROVIDER:-nexusllm}
       - TTS_ENABLED=${TTS_ENABLED:-true}
-      - TTS_PROVIDER=${TTS_PROVIDER:-nexus}
+      - TTS_PROVIDER=${TTS_PROVIDER:-tigel}
+      - TIGEL_TTS_URL=${TIGEL_TTS_URL:-https://api.tigel.ir}
+      - TIGEL_TTS_API_KEY=${TIGEL_TTS_API_KEY:-}
+      - TIGEL_TTS_VOICES=${TIGEL_TTS_VOICES:-arman,mehdi,sahar,razieh}
       - TTS_MODEL=${TTS_MODEL:-fish-speech}
       - TTS_FALLBACK_MODEL=${TTS_FALLBACK_MODEL:-piper}
       - TTS_VOICE=${TTS_VOICE:-default}
