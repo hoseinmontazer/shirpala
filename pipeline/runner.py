@@ -117,10 +117,15 @@ def run_pipeline(limit: int = DAILY_MAX_POSTS, enable_tts: bool = TTS_ENABLED):
 
             # Step 6: Broadcast to Telegram (if enabled)
             try:
+                image_url = article.get("image_url") or ""
+                if not image_url and article.get("url"):
+                    from .fetcher import extract_article_image
+                    image_url = extract_article_image(article["url"])
                 broadcast_to_telegram(
                     post_data=audited_post,
                     audio_urls=audio_urls,
-                    slug=slug
+                    slug=slug,
+                    image_url=image_url,
                 )
             except Exception as e:
                 print(f"⚠️ Telegram broadcast warning: {e}")

@@ -975,3 +975,106 @@ def normalize_mixed_persian_english_text(
     # Step 8: Final Typography Cleanup
     text = text.replace("ك", "ک").replace("ي", "ی")
     return text.strip()
+
+
+# Persian transliterations produced by translator.py for Piper that OmniVoice/Tigel
+# reads much more naturally in English.
+_TIGEL_TECH_RESTORE = [
+    ("ای‌بی‌پی‌اف", "eBPF"),
+    ("ای بی پی اف", "eBPF"),
+    ("اس‌آر‌ای", "SRE"),
+    ("اس آر ای", "SRE"),
+    ("سی‌پی‌یو", "CPU"),
+    ("سی پی یو", "CPU"),
+    ("جی‌پی‌یو", "GPU"),
+    ("جی پی یو", "GPU"),
+    ("ای‌پی‌آی", "API"),
+    ("ای پی آی", "API"),
+    ("اچ‌تی‌تی‌پی", "HTTP"),
+    ("تی‌ال‌اس", "TLS"),
+    ("دی‌ان‌اس", "DNS"),
+    ("وی‌پی‌ان", "VPN"),
+    ("سی‌ان‌سی‌اف", "CNCF"),
+    ("ان‌وی‌ام‌ای", "NVMe"),
+    ("اس‌اس‌دی", "SSD"),
+    ("اوپن‌تله‌متری", "OpenTelemetry"),
+    ("پرومتئوس", "Prometheus"),
+    ("کوبرنتیز", "Kubernetes"),
+    ("کلودفلر", "Cloudflare"),
+    ("گرافانا", "Grafana"),
+    ("داکر", "Docker"),
+    ("لینوکس", "Linux"),
+    ("دوآپس", "DevOps"),
+    ("دواپس", "DevOps"),
+    ("کیوب‌لت", "Kubelet"),
+    ("دیپلوی‌منت", "Deployment"),
+    ("استیت‌فول‌ست", "StatefulSet"),
+    ("دیمن‌ست", "DaemonSet"),
+    ("گولنگ", "Golang"),
+]
+
+
+def normalize_for_tigel_tts(text: str) -> str:
+    """
+    Prepare Persian+English technical text for Tigel (/api/speak, OmniVoice/Chatterbox).
+
+    Unlike Piper normalization:
+    - Does NOT inject Piper harakat (Tigel strips harakat and handles pronunciation itself).
+    - Preserves natural English technical words and acronyms (OmniVoice is bilingual).
+    - Restores common Piper-style Persian transliterations (e.g. ای‌بی‌پی‌اف -> eBPF)
+      and brand/podcast words (نولی -> Knowly, پادکست -> podcast).
+    - Disambiguates cluster-node «نود» -> «گره» while protecting number ninety.
+    """
+    if not text:
+        return ""
+
+    # 1. Strip code blocks, markdown links, URLs, HTML, and symbols
+    text = re.sub(r"```[\s\S]*?```", "", text)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
+    text = re.sub(
+        r"(?:https?://)?(?:www\.)?blog\.knowly\.ir\b",
+        " وب‌سایت بلاگ Knowly ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"\b(?:[\w-]+\.)+(?:com|org|net|io|ir|dev)/\S*", " ", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = strip_english_parentheticals(text)
+    text = re.sub(r"[#*_\(\)\[\]\{\}<>\"']", " ", text)
+
+    # 2. Strip Piper harakat (Tigel strips them anyway and uses its own rules)
+    text = re.sub(r"[\u064b-\u065f\u0670]", "", text)
+    text = text.replace("ك", "ک").replace("ي", "ی")
+
+    # 3. Brand & podcast natural forms for bilingual OmniVoice
+    _fa_letter = r"[\u0621-\u065F\u0670-\u06D3\u200C]"
+    text = re.sub(rf"(?<!{_fa_letter})(?:نولی|ناولی)(?!{_fa_letter})", "Knowly", text)
+    text = re.sub(rf"(?<!{_fa_letter})(?:پادکست|پادکاست|پاد\s+کاست)(?!{_fa_letter})", "podcast", text)
+
+    # 4. Restore common Piper transliterations to clean English terms
+    for fa_term, en_term in _TIGEL_TECH_RESTORE:
+        text = re.sub(
+            rf"(?<!{_fa_letter}){re.escape(fa_term)}(?!{_fa_letter})",
+            en_term,
+            text,
+        )
+
+    # Standalone "رم" -> "RAM" (avoid words like گرم, نرم, حرم)
+    text = re.sub(rf"(?<!{_fa_letter})رم(?!{_fa_letter})", "RAM", text)
+
+    # 5. Disambiguate cluster-node «نود» -> «گره» while protecting number 90
+    text, ninety_slots = _protect_ninety_number(text)
+    text = _replace_fa_stem(text, "نود", "گره")
+    text = _restore_ninety_number(text, ninety_slots)
+
+    # 6. Clean punctuation & whitespace (keep decimal versions like 1.35 intact)
+    text = re.sub(r"[:؛–—]", "،", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\s*([،!?؟])\s*", r"\1 ", text)
+    text = re.sub(r"(?<!\d)\s*\.\s*(?!\d)", ". ", text)
+    text = re.sub(r"([،!?؟])\s*\1+", r"\1", text)
+    text = re.sub(r"\n+", " ", text)
+    text = re.sub(r"\s{2,}", " ", text)
+    return text.strip()

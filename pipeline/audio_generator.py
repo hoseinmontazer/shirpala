@@ -31,6 +31,7 @@ from .config import (
 )
 from .text_normalizer import (
     EN_SPEAK_MARKER_RE,
+    normalize_for_tigel_tts,
     normalize_mixed_persian_english_text,
     split_hybrid_speech_segments,
 )
@@ -39,6 +40,11 @@ from .text_normalizer import (
 def clean_persian_tts_script(text: str) -> str:
     """Prepare Persian text for clean, human-sounding speech synthesis using the auto-learning normalizer."""
     return normalize_mixed_persian_english_text(text, enable_auto_learning=True)
+
+
+def clean_persian_tts_for_tigel(text: str) -> str:
+    """Prepare Persian+English text for Tigel (/api/speak) without Piper-only harakat."""
+    return normalize_for_tigel_tts(text)
 
 
 def _flatten_en_speak_markers(script: str) -> str:
@@ -67,16 +73,23 @@ def clean_english_tts_script(text: str) -> str:
     return text.strip()
 
 
-def prepare_audio_script(post_data: Dict[str, Any], lang: str = "fa") -> str:
+def prepare_audio_script(
+    post_data: Dict[str, Any],
+    lang: str = "fa",
+    provider: Optional[str] = None,
+) -> str:
     """
     Prepare an extensive, natural podcast speech narration script (~2 to 3 minutes).
     Uses the dedicated LLM-authored audio_script when available, or expands
     the article body into a rich spoken technical narrative.
     """
+    active_provider = (provider or os.getenv("TTS_PROVIDER", TTS_PROVIDER)).lower()
+    fa_cleaner = clean_persian_tts_for_tigel if active_provider == "tigel" else clean_persian_tts_script
+
     script_candidate = post_data.get("audio_script", "").strip()
     if script_candidate and len(script_candidate) > 120:
         if lang == "fa":
-            return clean_persian_tts_script(script_candidate)[:8000]
+            return fa_cleaner(script_candidate)[:8000]
         return clean_english_tts_script(script_candidate)[:8000]
 
     title = post_data.get("title", "").strip()
@@ -84,14 +97,14 @@ def prepare_audio_script(post_data: Dict[str, Any], lang: str = "fa") -> str:
     content_body = post_data.get("content_markdown", "").strip()
 
     if lang == "fa":
-        title_clean = clean_persian_tts_script(title)
-        desc_clean = clean_persian_tts_script(description)
+        title_clean = fa_cleaner(title)
+        desc_clean = fa_cleaner(description)
 
         body_paras = []
         for p in content_body.split("\n\n"):
             p_strip = p.strip()
             if not p_strip.startswith(("#", "```", "|", "- ", "1. ", "http")):
-                cleaned_p = clean_persian_tts_script(p_strip)
+                cleaned_p = fa_cleaner(p_strip)
                 if len(cleaned_p) > 60:
                     body_paras.append(cleaned_p)
             if len(body_paras) >= 3:
@@ -107,7 +120,7 @@ def prepare_audio_script(post_data: Dict[str, Any], lang: str = "fa") -> str:
             "از اینکه همراه پادکست فنی Knowly در وب‌سایت بلاگ Knowly بودید سپاسگزاریم.",
         ]
         full_script = " ".join([p for p in parts if p]).strip()
-        return clean_persian_tts_script(full_script)[:8000]
+        return fa_cleaner(full_script)[:8000]
 
     title_clean = clean_english_tts_script(title)
     desc_clean = clean_english_tts_script(description)
@@ -628,12 +641,12 @@ def generate_post_audio(
     output_dir.mkdir(parents=True, exist_ok=True)
     audio_file = output_dir / f"{slug}-{lang}.mp3"
 
-    script = prepare_audio_script(post_data, lang=lang)
-    word_count = len(script.split())
-    print(f"[AudioTTS] Synthesizing [{lang.upper()}] podcast audio for '{slug}' ({word_count} words)...")
-
     preferred_provider = os.getenv("TTS_PROVIDER", TTS_PROVIDER).lower()
     preferred_voice = os.getenv("TTS_VOICE", TTS_VOICE)
+
+    script = prepare_audio_script(post_data, lang=lang, provider=preferred_provider)
+    word_count = len(script.split())
+    print(f"[AudioTTS] Synthesizing [{lang.upper()}] podcast audio for '{slug}' ({word_count} words)...")
 
     if lang == "fa":
         force_edge = preferred_provider == "edge" or "Farid" in preferred_voice or "Dilara" in preferred_voice
@@ -662,6 +675,10 @@ def generate_post_audio(
                     )
                     return f"/audio/posts/{slug}-fa.mp3"
             print("[AudioTTS] Tigel /api/speak failed; falling back to hybrid piper / Nexus...")
+            # Re-prepare script with Piper-optimized normalizer for fallback engines
+            script = prepare_audio_script(post_data, lang=lang, provider="nexus")
+            has_en_loanwords = _script_has_en_segments(script)
+            flat_script = _flatten_en_speak_markers(script) if has_en_loanwords else script
 
         # Preferred: hybrid piper stitches EN loanwords with English voice
         if has_en_loanwords:

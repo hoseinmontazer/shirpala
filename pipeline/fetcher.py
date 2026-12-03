@@ -1,5 +1,6 @@
 import urllib.request
 import urllib.error
+import urllib.parse
 import xml.etree.ElementTree as ET
 import random
 import re
@@ -32,6 +33,69 @@ def clean_html(raw_html: str) -> str:
     cleaned = re.sub(r'<[^>]+>', ' ', cleaned)
     cleaned = unescape(cleaned)
     return " ".join(cleaned.split())
+
+def _is_valid_article_image(img_url: str) -> bool:
+    if not img_url or not img_url.startswith(("http://", "https://")):
+        return False
+    lower = img_url.lower()
+    if any(skip in lower for skip in ("favicon", "avatar", "logo-small", "1x1", "pixel", ".svg", "badge")):
+        return False
+    return True
+
+
+def extract_article_image(url: str, timeout: int = 8) -> str:
+    """Extract og:image, twitter:image, or first meaningful article image from a webpage."""
+    if not url:
+        return ""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+    )
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            html_text = resp.read().decode("utf-8", errors="replace")[:120000]
+    except Exception:
+        return ""
+
+    meta_patterns = [
+        r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']',
+    ]
+    for pat in meta_patterns:
+        m = re.search(pat, html_text, flags=re.IGNORECASE)
+        if m:
+            candidate = urllib.parse.urljoin(url, unescape(m.group(1).strip()))
+            if _is_valid_article_image(candidate):
+                return candidate
+
+    article_match = re.search(r'<(?:article|main)[^>]*>([\s\S]*?)</(?:article|main)>', html_text, re.IGNORECASE)
+    scope = article_match.group(1) if article_match else html_text
+    for m in re.finditer(r'<img[^>]+src=["\']([^"\']+)["\']', scope, flags=re.IGNORECASE):
+        candidate = urllib.parse.urljoin(url, unescape(m.group(1).strip()))
+        if _is_valid_article_image(candidate):
+            return candidate
+    return ""
+
+
+def _extract_feed_item_image(item: ET.Element, link: str) -> str:
+    """Extract image URL from RSS/Atom media tags if present."""
+    for elem in item.iter():
+        tag = elem.tag.lower()
+        if tag.endswith("content") or tag.endswith("thumbnail"):
+            url_attr = elem.get("url", "").strip()
+            if _is_valid_article_image(url_attr):
+                return url_attr
+        if tag.endswith("enclosure"):
+            etype = (elem.get("type") or "").lower()
+            url_attr = elem.get("url", "").strip()
+            if etype.startswith("image/") and _is_valid_article_image(url_attr):
+                return url_attr
+    return extract_article_image(link) if link else ""
+
 
 def extract_main_article(url: str, timeout: int = 8) -> str:
     """Scrape and extract article body from a webpage if feed summary is too brief."""
@@ -146,6 +210,7 @@ def parse_feed(xml_text: str, source: Dict[str, Any]) -> List[Dict[str, Any]]:
                     "title": title,
                     "summary": summary,
                     "published": pub_date,
+                    "image_url": _extract_feed_item_image(item, link),
                     "source_name": source["name"],
                     "source_category": source.get("category", "تکنولوژی و دواپس"),
                     "default_tags": source.get("default_tags", [])
@@ -192,6 +257,7 @@ def parse_feed(xml_text: str, source: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "title": title,
                 "summary": summary,
                 "published": pub_date,
+                "image_url": _extract_feed_item_image(entry, link),
                 "source_name": source["name"],
                 "source_category": source.get("category", "تکنولوژی و دواپس"),
                 "default_tags": source.get("default_tags", [])

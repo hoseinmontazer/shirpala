@@ -3,7 +3,7 @@ import re
 import html
 import requests
 from pathlib import Path
-from typing import Dict, Any, Optional, Union, List
+from typing import Dict, Any, Optional, Union, List, Tuple
 from .config import (
     BASE_DIR,
     TELEGRAM_ENABLED,
@@ -33,12 +33,60 @@ def _format_hashtags(tags: List[str]) -> str:
             formatted.append(f"#{t}")
     return " ".join(formatted[:6])
 
+def _extract_key_highlights(content_markdown: str, max_items: int = 3) -> List[str]:
+    """Extract up to `max_items` concise section headings or bullet takeaways for Telegram."""
+    if not content_markdown:
+        return []
+    highlights: List[str] = []
+    for line in content_markdown.splitlines():
+        s = line.strip()
+        if s.startswith("## "):
+            heading = re.sub(r"[#*_`]+", "", s[3:]).strip()
+            if 8 <= len(heading) <= 90:
+                highlights.append(heading)
+        if len(highlights) >= max_items:
+            break
+    return highlights
+
+
+def _download_image_bytes(image_url: str, timeout: int = 12) -> Optional[Tuple[bytes, str, str]]:
+    """Download an article image safely so Telegram does not fail on hotlink protection."""
+    if not image_url or not image_url.startswith(("http://", "https://")):
+        return None
+    try:
+        resp = requests.get(
+            image_url,
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"},
+            timeout=timeout,
+        )
+        ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if resp.status_code == 200 and ctype.startswith("image/") and 2048 <= len(resp.content) <= 10 * 1024 * 1024:
+            ext = "png" if "png" in ctype else ("webp" if "webp" in ctype else "jpg")
+            return resp.content, f"cover.{ext}", ctype
+    except Exception as e:
+        print(f"[Telegram] ⚠️ Could not download article image: {e}")
+    return None
+
+
+def _resolve_default_cover_path() -> Optional[Path]:
+    """Locate a local site cover image to attach as audio thumbnail."""
+    for rel in (
+        BASE_DIR / "blog" / "static" / "images" / "avatar.jpg",
+        BASE_DIR / "blog" / "images" / "tn.png",
+        BASE_DIR / "blog" / "static" / "images" / "N90.jpg",
+    ):
+        if rel.exists() and rel.stat().st_size > 1000:
+            return rel
+    return None
+
+
 def _build_telegram_caption(
     title: str,
     description: str,
     slug: str,
     tags: List[str],
-    is_podcast: bool = True
+    is_podcast: bool = True,
+    highlights: Optional[List[str]] = None,
 ) -> str:
     """Construct an engaging, beautifully formatted HTML message for Telegram."""
     fa_url = f"{SITE_BASE_URL}/fa/posts/{slug}/"
@@ -48,26 +96,17 @@ def _build_telegram_caption(
     header = "🎙 <b>پادکست و تحلیل فنی نولی (Knowly)</b>" if is_podcast else "🚀 <b>مقاله جدید در پایگاه فنی نولی (Knowly)</b>"
     channel_display = TELEGRAM_CHANNEL_ID if TELEGRAM_CHANNEL_ID.startswith("@") else "کانال نولی (Knowly)"
 
-    # Base structure
-    caption_template = (
-        f"{header}\n\n"
-        f"📌 <b>{html.escape(title)}</b>\n\n"
-        f"📝 {html.escape(description)}\n\n"
-        f"🌐 <b>مطالعه مقاله و کدهای معماری:</b>\n"
-        f"🔗 <a href=\"{fa_url}\">نسخه فارسی در وب‌سایت</a>\n"
-        f"🇬🇧 <a href=\"{en_url}\">English Architecture Deep-Dive</a>\n\n"
-        f"🏷 {hashtags}\n"
-        f"📡 {channel_display}"
-    )
+    highlights_block = ""
+    if highlights:
+        bullet_lines = "\n".join(f"▫️ {html.escape(h)}" for h in highlights[:3])
+        highlights_block = f"\n\n🧭 <b>سرفصل‌های کلیدی:</b>\n{bullet_lines}"
 
-    # Telegram caption limit is 1024 characters. Truncate description if needed.
-    if len(caption_template) > 1020:
-        excess = len(caption_template) - 1010
-        truncated_desc = description[:-excess].rstrip() + "..."
-        caption_template = (
+    def _render(desc_text: str, extra_block: str) -> str:
+        return (
             f"{header}\n\n"
             f"📌 <b>{html.escape(title)}</b>\n\n"
-            f"📝 {html.escape(truncated_desc)}\n\n"
+            f"📝 {html.escape(desc_text)}"
+            f"{extra_block}\n\n"
             f"🌐 <b>مطالعه مقاله و کدهای معماری:</b>\n"
             f"🔗 <a href=\"{fa_url}\">نسخه فارسی در وب‌سایت</a>\n"
             f"🇬🇧 <a href=\"{en_url}\">English Architecture Deep-Dive</a>\n\n"
@@ -75,15 +114,26 @@ def _build_telegram_caption(
             f"📡 {channel_display}"
         )
 
+    caption_template = _render(description, highlights_block)
+    if len(caption_template) > 1020 and highlights_block:
+        caption_template = _render(description, "")
+
+    # Telegram caption limit is 1024 characters. Truncate description if needed.
+    if len(caption_template) > 1020:
+        excess = len(caption_template) - 1010
+        truncated_desc = description[:-excess].rstrip() + "..."
+        caption_template = _render(truncated_desc, "")
+
     return caption_template
 
 def broadcast_to_telegram(
     post_data: Dict[str, Any],
     audio_urls: Optional[Dict[str, Optional[str]]] = None,
-    slug: Optional[str] = None
+    slug: Optional[str] = None,
+    image_url: Optional[str] = None,
 ) -> bool:
     """
-    Broadcast a newly published article and its podcast audio to the Telegram Channel.
+    Broadcast a newly published article and its media (image + podcast audio) to Telegram.
     Respects TELEGRAM_ENABLED and gracefully handles proxies and network conditions.
     """
     if not TELEGRAM_ENABLED:
@@ -101,6 +151,7 @@ def broadcast_to_telegram(
     title = fa_data.get("title", "مقاله جدید شیرپالا")
     description = fa_data.get("description", "")
     tags = fa_data.get("tags", [])
+    highlights = _extract_key_highlights(fa_data.get("content_markdown", ""))
 
     proxies = _get_proxies()
     base_api = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
@@ -118,38 +169,101 @@ def broadcast_to_telegram(
             if local_cand.exists():
                 audio_file_path = local_cand
 
-    # 1. Send Audio with Rich Caption if audio is present
+    downloaded_image = _download_image_bytes(image_url or "") if image_url else None
+    photo_sent = False
+
+    # 1. Send Photo card first if article has a visual/diagram image
+    if downloaded_image:
+        img_bytes, img_name, img_ctype = downloaded_image
+        photo_caption = _build_telegram_caption(
+            title, description, slug_val, tags, is_podcast=False, highlights=highlights
+        )
+        print(f"[Telegram] Uploading article visual to channel ({TELEGRAM_CHANNEL_ID}): {img_name}...")
+        try:
+            resp = requests.post(
+                f"{base_api}/sendPhoto",
+                data={
+                    "chat_id": TELEGRAM_CHANNEL_ID,
+                    "caption": photo_caption,
+                    "parse_mode": "HTML",
+                },
+                files={"photo": (img_name, img_bytes, img_ctype)},
+                proxies=proxies,
+                timeout=45,
+            )
+            result = resp.json()
+            if result.get("ok"):
+                print(f"[Telegram] ✅ Sent visual article card to {TELEGRAM_CHANNEL_ID}!")
+                photo_sent = True
+            else:
+                print(f"[Telegram] ⚠️ sendPhoto API returned error: {result.get('description')}")
+        except Exception as e:
+            print(f"[Telegram] ⚠️ Error sending photo: {e}")
+
+    # 2. Send Audio (short podcast caption if photo already sent, full caption otherwise) + thumbnail
     if audio_file_path and audio_file_path.exists():
-        caption = _build_telegram_caption(title, description, slug_val, tags, is_podcast=True)
+        if photo_sent:
+            fa_url = f"{SITE_BASE_URL}/fa/posts/{slug_val}/"
+            caption = f"🎧 <b>نسخه صوتی مقاله:</b> {html.escape(title)}\n🔗 <a href=\"{fa_url}\">مطالعه در وب‌سایت</a>"
+        else:
+            caption = _build_telegram_caption(
+                title, description, slug_val, tags, is_podcast=True, highlights=highlights
+            )
         print(f"[Telegram] Uploading podcast audio to channel ({TELEGRAM_CHANNEL_ID}): {audio_file_path.name}...")
 
         try:
             with open(audio_file_path, "rb") as f:
-                resp = requests.post(
-                    f"{base_api}/sendAudio",
-                    data={
-                        "chat_id": TELEGRAM_CHANNEL_ID,
-                        "caption": caption,
-                        "parse_mode": "HTML",
-                        "title": title[:64],
-                        "performer": "رادیو نولی | Knowly Podcast",
-                    },
-                    files={"audio": (audio_file_path.name, f, "audio/mpeg")},
-                    proxies=proxies,
-                    timeout=90
-                )
+                files_payload: Dict[str, Any] = {
+                    "audio": (audio_file_path.name, f, "audio/mpeg")
+                }
+                thumb_file = None
+                try:
+                    if downloaded_image:
+                        files_payload["thumbnail"] = (downloaded_image[1], downloaded_image[0], downloaded_image[2])
+                    else:
+                        default_cover = _resolve_default_cover_path()
+                        if default_cover:
+                            thumb_file = open(default_cover, "rb")
+                            files_payload["thumbnail"] = (default_cover.name, thumb_file, "image/jpeg")
+
+                    resp = requests.post(
+                        f"{base_api}/sendAudio",
+                        data={
+                            "chat_id": TELEGRAM_CHANNEL_ID,
+                            "caption": caption,
+                            "parse_mode": "HTML",
+                            "title": title[:64],
+                            "performer": "رادیو نولی | Knowly Podcast",
+                        },
+                        files=files_payload,
+                        proxies=proxies,
+                        timeout=90
+                    )
+                finally:
+                    if thumb_file:
+                        thumb_file.close()
             result = resp.json()
             if result.get("ok"):
                 print(f"[Telegram] ✅ Successfully published podcast & post to channel {TELEGRAM_CHANNEL_ID}!")
                 return True
             else:
                 print(f"[Telegram] ⚠️ sendAudio API returned error: {result.get('description')}")
+                if photo_sent:
+                    return True
                 print("[Telegram] Falling back to text message...")
         except Exception as e:
-            print(f"[Telegram] ⚠️ Error sending audio: {e}. Falling back to text message...")
+            print(f"[Telegram] ⚠️ Error sending audio: {e}.")
+            if photo_sent:
+                return True
+            print("[Telegram] Falling back to text message...")
 
-    # 2. Fallback to rich text message (sendMessage)
-    text_message = _build_telegram_caption(title, description, slug_val, tags, is_podcast=False)
+    if photo_sent:
+        return True
+
+    # 3. Fallback to rich text message (sendMessage)
+    text_message = _build_telegram_caption(
+        title, description, slug_val, tags, is_podcast=False, highlights=highlights
+    )
     print(f"[Telegram] Sending article text message to channel ({TELEGRAM_CHANNEL_ID})...")
 
     try:
