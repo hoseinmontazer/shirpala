@@ -73,6 +73,20 @@ def _process_prepared_post(
         audio_url=audio_urls,
     )
 
+    # Generate the per-post branded cover card (title baked in) BEFORE Telegram
+    # broadcast, so the channel photo and the Hugo featuredImage are the same
+    # relevant visual — never the generic site avatar.
+    try:
+        from .telegram_publisher import _resolve_cover_for_post
+        _fa_meta = audited_post.get("fa") or {}
+        _resolve_cover_for_post(
+            _fa_meta.get("title", ""),
+            _fa_meta.get("tags", []) or [],
+            slug,
+        )
+    except Exception as _e:
+        print(f"⚠️ Cover generation warning: {_e}")
+
     if is_approved:
         if isinstance(result_files, dict):
             fa_aud = f" [FA Audio: {audio_urls.get('fa')}]" if audio_urls.get("fa") else ""

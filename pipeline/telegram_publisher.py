@@ -68,6 +68,157 @@ def _download_image_bytes(image_url: str, timeout: int = 12) -> Optional[Tuple[b
     return None
 
 
+# ---------------------------------------------------------------------------
+# Generated cover cards: when the source article has no reachable image, we
+# render a branded cover with the post title instead of reusing avatar.jpg.
+# ---------------------------------------------------------------------------
+try:
+    from PIL import Image as _PILImage, ImageDraw as _PILImageDraw, ImageFont as _PILImageFont
+    _PIL_OK = True
+except ImportError:
+    _PIL_OK = False
+_COVER_THEME_PALETTE = [
+    ((13, 27, 42), (30, 96, 146), (240, 165, 0)),   # navy / steel blue / amber
+    ((26, 15, 46), (88, 44, 140), (255, 121, 198)), # deep purple / violet / pink
+    ((8, 33, 24), (22, 101, 82), (190, 230, 120)),  # forest / green / lime
+    ((40, 16, 12), (140, 50, 30), (255, 170, 90)),  # ember / rust / orange
+    ((12, 30, 38), (24, 90, 110), (120, 220, 230)), # midnight / teal / cyan
+]
+
+
+def _wrap_title_text(title: str, font, draw, max_width: int) -> list:
+    """Greedy word-wrap (Latin) / char-based wrap fallback for Persian titles."""
+    lines: list = []
+    for para in title.splitlines():
+        para = para.strip()
+        if not para:
+            continue
+        if " " in para:
+            cur = ""
+            for word in para.split():
+                trial = f"{cur} {word}".strip()
+                if draw.textlength(trial, font=font) <= max_width or not cur:
+                    cur = trial
+                else:
+                    lines.append(cur)
+                    cur = word
+            if cur:
+                lines.append(cur)
+        else:
+            # no spaces — break by character clusters
+            cur = ""
+            for ch in para:
+                trial = cur + ch
+                if draw.textlength(trial, font=font) <= max_width or not cur:
+                    cur = trial
+                else:
+                    lines.append(cur)
+                    cur = ch
+            if cur:
+                lines.append(cur)
+        if len(lines) >= 4:
+            break
+    return lines[:4]
+
+
+def _generate_cover_image(title: str, tags: list, out_path: Path) -> bool:
+    """Render a 1280x640 branded cover card with the post title baked in.
+
+    Uses Vazirmatn (Persian-capable) when available; falls back to DejaVu.
+    Returns True on success.
+    """
+    if not _PIL_OK:
+        return False
+    Image, ImageDraw, ImageFont = _PILImage, _PILImageDraw, _PILImageFont
+
+    W, H = 1280, 640
+    bg_dark, bg_mid, accent = _COVER_THEME_PALETTE[hash(title) % len(_COVER_THEME_PALETTE)]
+
+    img = Image.new("RGB", (W, H), bg_dark)
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    # layered geometric background: diagonal bands + circles
+    for i, alpha in enumerate((26, 40, 54)):
+        y0 = H - (i + 1) * 90
+        draw.polygon(
+            [(0, y0 + 120), (W, y0 - 60), (W, y0 + 60), (0, y0 + 240)],
+            fill=bg_mid + (alpha,),
+        )
+    draw.ellipse([W - 420, -180, W + 160, 400], outline=accent + (70,), width=3)
+    draw.ellipse([-160, H - 320, 260, H + 100], fill=bg_mid + (60,))
+    draw.rectangle([0, H - 14, W, H], fill=accent + (220,))
+
+    # fonts
+    font_path = BASE_DIR / "blog" / "static" / "images" / "Vazirmatn-Bold.ttf"
+    candidates = [
+        str(font_path),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    def _load(size: int):
+        for c in candidates:
+            try:
+                return ImageFont.truetype(c, size)
+            except Exception:
+                continue
+        return ImageFont.load_default()
+
+    title_size = 58
+    title_font = _load(title_size)
+    brand_font = _load(30)
+    tag_font = _load(26)
+
+    # brand strip
+    draw.text((60, 48), "🎙 Knowly  |  پادکست فنی", font=brand_font, fill=(235, 240, 245))
+    draw.line([(60, 108), (420, 108)], fill=accent + (200,), width=4)
+
+    # title block (vertical center-ish, max 4 lines)
+    margin = 80
+    max_w = W - margin * 2
+    lines = _wrap_title_text(title, title_font, draw, max_w)
+    # shrink font until it fits in 4 lines
+    while len(lines) > 4 and title_size > 34:
+        title_size -= 6
+        title_font = _load(title_size)
+        lines = _wrap_title_text(title, title_font, draw, max_w)
+    y = 200
+    line_h = title_font.size + 22
+    for ln in lines:
+        draw.text((margin, y), ln, font=title_font, fill=(248, 250, 252))
+        y += line_h
+
+    # tags row (bottom area)
+    tag_text = "  •  ".join(t.replace("_", " ") for t in (tags or [])[:3])
+    if tag_text:
+        draw.text((60, H - 90), tag_text[:90], font=tag_font, fill=(200, 210, 220))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_path, "JPEG", quality=88)
+    return True
+
+
+def _resolve_cover_for_post(title: str, tags: list, slug: str) -> Optional[Tuple[bytes, str, str]]:
+    """Get (bytes, filename, content-type) for the post visual.
+
+    Priority: generated branded cover (always relevant — carries the title).
+    avatar.jpg is NOT used as a post visual anymore.
+    """
+    if not _PIL_OK:
+        return None
+    cache_dir = BASE_DIR / "blog" / "static" / "images" / "covers"
+    cache_path = cache_dir / f"{slug}.jpg"
+    if cache_path.exists() and cache_path.stat().st_size > 1000:
+        try:
+            return cache_path.read_bytes(), cache_path.name, "image/jpeg"
+        except OSError:
+            pass
+    if _generate_cover_image(title or "", tags or [], cache_path):
+        try:
+            return cache_path.read_bytes(), cache_path.name, "image/jpeg"
+        except OSError:
+            pass
+    return None
+
+
 def _resolve_default_cover_path() -> Optional[Path]:
     """Locate a local site cover image to attach as audio thumbnail."""
     for rel in (
@@ -244,14 +395,9 @@ def broadcast_to_telegram(
 
     downloaded_image = _download_image_bytes(image_url or "") if image_url else None
     if downloaded_image is None:
-        # No article image (source blocked / RSS had none) → use the local
-        # Knowly cover so every channel post still ships a visual card.
-        default_cover = _resolve_default_cover_path()
-        if default_cover:
-            try:
-                downloaded_image = (default_cover.read_bytes(), default_cover.name, "image/jpeg")
-            except OSError:
-                downloaded_image = None
+        # No reachable article image → generate a branded cover card carrying
+        # the post title (avatar.jpg is NOT used as a post visual anymore).
+        downloaded_image = _resolve_cover_for_post(title, tags, slug_val)
     photo_sent = False
 
     # 1. Send Photo card first if article has a visual/diagram image
