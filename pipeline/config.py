@@ -51,7 +51,9 @@ TTS_VOICE_EN_PIPER = os.getenv("TTS_VOICE_EN_PIPER", "en_US-lessac-medium")
 AUDIO_OUTPUT_DIR = Path(os.getenv("AUDIO_OUTPUT_DIR", str(BASE_DIR / "blog" / "static" / "audio" / "posts")))
 
 # Whisper STT Configuration
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "whisper-large-v3")
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", "tigel-whisper-fa-v1")
+# Used automatically when the gateway refuses WHISPER_MODEL (e.g. not in its allow-list yet).
+WHISPER_FALLBACK_MODEL = os.getenv("WHISPER_FALLBACK_MODEL", "whisper-large-v3")
 
 # Pipeline Configuration
 SOURCES_FILE = Path(os.getenv("SOURCES_FILE", str(PIPELINE_DIR / "sources.yaml")))

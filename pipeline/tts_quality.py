@@ -24,6 +24,7 @@ import time
 import hashlib
 import tempfile
 import difflib
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -91,7 +92,11 @@ def _max_retries() -> int:
 
 
 def _whisper_model() -> str:
-    return os.getenv("WHISPER_MODEL", "whisper-large-v3")
+    return os.getenv("WHISPER_MODEL", "tigel-whisper-fa-v1")
+
+
+def _whisper_fallback() -> str:
+    return os.getenv("WHISPER_FALLBACK_MODEL", "whisper-large-v3")
 
 
 def _data_dir() -> Path:
@@ -443,10 +448,7 @@ def rewrite_phonetic(
 # Whisper
 # --------------------------------------------------------------------------- #
 
-def transcribe_audio_bytes(audio: bytes) -> Optional[str]:
-    """Whisper on Nexus. Returns None when STT is unavailable (loop then fails open)."""
-    if not NEXUSLLM_API_KEY or not audio:
-        return None
+def _transcribe_with(audio: bytes, model: str) -> str:
     suffix = ".wav" if audio[:4] == b"RIFF" else ".mp3"
     boundary = f"----tq{uuid.uuid4().hex}"
     body = bytearray()
@@ -455,8 +457,9 @@ def transcribe_audio_bytes(audio: bytes) -> Optional[str]:
         body.extend(f"--{boundary}\r\n".encode())
         body.extend(f'Content-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
 
-    field("model", _whisper_model())
+    field("model", model)
     field("language", "fa")
+    field("vad_filter", "true")
     body.extend(f"--{boundary}\r\n".encode())
     body.extend(
         f'Content-Disposition: form-data; name="file"; filename="chunk{suffix}"\r\n'
@@ -473,9 +476,28 @@ def transcribe_audio_bytes(audio: bytes) -> Optional[str]:
         },
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=90) as resp:
+        return json.loads(resp.read().decode("utf-8")).get("text", "")
+
+
+def transcribe_audio_bytes(audio: bytes) -> Optional[str]:
+    """Whisper on Nexus (tigel-whisper-fa-v1, falling back to whisper-large-v3 when the gateway
+    refuses it). Returns None when STT is unavailable (loop then fails open)."""
+    if not NEXUSLLM_API_KEY or not audio:
+        return None
+    model, fallback = _whisper_model(), _whisper_fallback()
     try:
-        with opener.open(req, timeout=90) as resp:
-            return json.loads(resp.read().decode("utf-8")).get("text", "")
+        return _transcribe_with(audio, model)
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 403, 404) and fallback and fallback != model:
+            print(f"[TTSQuality] STT model {model} refused (HTTP {e.code}); using {fallback}")
+            try:
+                return _transcribe_with(audio, fallback)
+            except Exception as e2:
+                print(f"[TTSQuality] Whisper call failed: {e2}")
+                return None
+        print(f"[TTSQuality] Whisper call failed: {e}")
+        return None
     except Exception as e:
         print(f"[TTSQuality] Whisper call failed: {e}")
         return None
