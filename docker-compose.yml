@@ -71,5 +71,6 @@ services:
     volumes:
       - ./blog/content:/app/blog/content
       - ./blog/static/audio:/app/blog/static/audio
+      - ./blog/static/images:/app/blog/static/images
       - ./pipeline_data:/app/data
       - ./pipeline/sources.yaml:/app/pipeline/sources.yaml:ro

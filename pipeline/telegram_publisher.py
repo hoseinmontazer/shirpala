@@ -80,6 +80,65 @@ def _resolve_default_cover_path() -> Optional[Path]:
     return None
 
 
+def _try_send_as_voice(
+    audio_file_path: Path,
+    caption: str,
+    base_api: str,
+    proxies: Optional[Dict[str, str]],
+    downloaded_image: Optional[Tuple[bytes, str, str]],
+) -> bool:
+    """Fallback: send the podcast as a Telegram voice message (sendVoice).
+
+    Telegram only accepts OGG/Opus for voice messages — MP3 files are rejected.
+    If ffmpeg is available in the container, transcode first; otherwise skip
+    gracefully (the caller already fell back to a text message).
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not shutil.which("ffmpeg"):
+        print("[Telegram] ⚠️ Voice fallback skipped: ffmpeg not available in container.")
+        return False
+
+    ogg_path: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tmp:
+            ogg_path = Path(tmp.name)
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(audio_file_path),
+             "-acodec", "libopus", "-vn", "-b:a", "48k", str(ogg_path)],
+            check=True, timeout=120,
+        )
+        with open(ogg_path, "rb") as f:
+            resp = requests.post(
+                f"{base_api}/sendVoice",
+                data={
+                    "chat_id": TELEGRAM_CHANNEL_ID,
+                    "caption": caption,
+                    "parse_mode": "HTML",
+                },
+                files={"voice": (audio_file_path.stem + ".ogg", f, "audio/ogg")},
+                proxies=proxies,
+                timeout=120,
+            )
+        result = resp.json()
+        if result.get("ok"):
+            print(f"[Telegram] ✅ Voice message sent to channel {TELEGRAM_CHANNEL_ID}!")
+            return True
+        print(f"[Telegram] ⚠️ sendVoice API returned error: {result.get('description')}")
+        return False
+    except Exception as e:
+        print(f"[Telegram] ⚠️ Voice fallback error: {e}")
+        return False
+    finally:
+        if ogg_path and ogg_path.exists():
+            try:
+                ogg_path.unlink()
+            except OSError:
+                pass
+
+
 def _build_telegram_caption(
     title: str,
     description: str,
@@ -184,6 +243,15 @@ def broadcast_to_telegram(
                 audio_file_path = local_cand
 
     downloaded_image = _download_image_bytes(image_url or "") if image_url else None
+    if downloaded_image is None:
+        # No article image (source blocked / RSS had none) → use the local
+        # Knowly cover so every channel post still ships a visual card.
+        default_cover = _resolve_default_cover_path()
+        if default_cover:
+            try:
+                downloaded_image = (default_cover.read_bytes(), default_cover.name, "image/jpeg")
+            except OSError:
+                downloaded_image = None
     photo_sent = False
 
     # 1. Send Photo card first if article has a visual/diagram image
@@ -270,6 +338,17 @@ def broadcast_to_telegram(
             if photo_sent:
                 return True
             print("[Telegram] Falling back to text message...")
+
+        # Voice-message fallback: if sendAudio failed, try sendVoice (OGG/Opus only —
+        # Telegram rejects MP3 as voice, so convert with ffmpeg when available).
+        if not photo_sent:
+            _try_send_as_voice(
+                audio_file_path=audio_file_path,
+                caption=caption,
+                base_api=base_api,
+                proxies=proxies,
+                downloaded_image=downloaded_image,
+            )
 
     if photo_sent:
         return True

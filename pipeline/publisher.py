@@ -49,6 +49,10 @@ def format_hugo_post(
 
     trans_key_line = f'translationKey = "{translation_key}"\n' if translation_key else ""
     audio_frontmatter = f'audio = ["{audio_url}"]\n' if audio_url else ""
+    # Featured image: hugo-coder single.html renders .Params.featuredImage at the
+    # top of every post. Use the local Knowly cover when the article itself has
+    # no image (source 403/blocked) so pages never lack a visual.
+    featured_line = 'featuredImage = "/images/avatar.jpg"\n'
 
     # Persist spoken narration so TTS regen does not fall back to mixed article body.
     audio_script_raw = post_data.get("audio_script", "")
@@ -66,7 +70,7 @@ tags = [{tags_formatted}]
 categories = [{categories_formatted}]
 author = "{author}"
 link = "{link}"
-{trans_key_line}{audio_frontmatter}{audio_script_block}audit_score = {audit_score}
+{trans_key_line}{featured_line}{audio_frontmatter}{audio_script_block}audit_score = {audit_score}
 +++
 {post_data.get("content_markdown", "").strip()}
 """
