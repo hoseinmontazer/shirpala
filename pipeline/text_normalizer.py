@@ -1074,6 +1074,36 @@ _TIGEL_EN_TO_FA = {
     "yaml": "یامل",
     "json": "جیسون",
     "sqlite": "اس‌کیو‌لایت",
+    # DB / SQL observability terms (war-story posts keep these in English; TTS must not mangle them)
+    "select for update": "سِلِکت فور آپدیت",
+    "select": "سِلِکت",
+    "pg_stat_activity": "پی‌جی‌استت اکتیویتی",
+    "pg_stat_statements": "پی‌جی‌استت استیتمنتس",
+    "wait_event_type": "وِیت ایونت تایپ",
+    "wait_event": "وِیت ایونت",
+    "blocking pid": "بلاکینگ پی‌آی‌دی",
+    "throttled periods": "ثرولد پیریودز",
+    "throttled": "ثرولد شده",
+    "connection pool exhaustion": "کانکشن پول اگزاستیون",
+    "connection pool": "کانکشن پول",
+    "pool exhaustion": "پول اگزاستیون",
+    "latency sensitive": "لیتنسی سِنسیتیو",
+    "idle": "آیدل",
+    "duration": "دورِی‌شن",
+    "state": "استیت",
+    "waiting": "وِیتینگ",
+    "mysql": "مای‌اس‌کیو‌ال",
+    "mariadb": "ماری‌دی‌بی",
+    "prepared statements": "پِرپد استیتمنتس",
+    "prepared statement": "پِرپد استیتمنت",
+    "deadlock": "ددلاک",
+    "deadlocks": "ددلاک‌ها",
+    "transaction": "ترانزاکشن",
+    "transactions": "ترانزاکشن‌ها",
+    "statement timeout": "استیتمنت تایم‌اوت",
+    "lock timeout": "لاک تایم‌اوت",
+    "acquire": "اکوایر",
+    "acquisition": "اکویژیشن",
 }
 
 
@@ -1134,7 +1164,9 @@ def normalize_for_tigel_tts(text: str) -> str:
     text = re.sub(r"\b(?:[\w-]+\.)+(?:com|org|net|io|ir|dev)/\S*", " ", text)
     text = re.sub(r"<[^>]+>", "", text)
     text = strip_english_parentheticals(text)
-    text = re.sub(r"[#*_\(\)\[\]\{\}<>\"']", " ", text)
+    # NOTE: keep '_' out of the strip set — identifiers like pg_stat_activity / wait_event_type
+    # must survive intact to the tech-map step below (Tigel normalizer only).
+    text = re.sub(r"[#*\(\)\[\]\{\}<>\"']", " ", text)
 
     # «اپیزود» is read unstably by Tigel (اپیزود / آپیزود / اوپیزود across runs and voices).
     # Chosen by ear on both voices: «ایپیسود» is the closest stable reading. Display text is untouched.
@@ -1146,8 +1178,10 @@ def normalize_for_tigel_tts(text: str) -> str:
     text = re.sub(r"کالبد[\u200c ]?شکافی", "کالبد\u200cشکافی", text)
 
     # 2. Replace explicit Tigel English->Persian tech map first
+    # NOTE: \b does NOT work around '_' (underscore is a word char), so identifiers like
+    # pg_stat_activity would split into 'pg stat activity'. Use lookarounds + word-boundary at the end.
     sorted_keys = sorted(_TIGEL_EN_TO_FA.keys(), key=len, reverse=True)
-    en_pat = re.compile(r"\b(" + "|".join(re.escape(k) for k in sorted_keys) + r")\b", flags=re.IGNORECASE)
+    en_pat = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(k) for k in sorted_keys) + r")\b", flags=re.IGNORECASE)
     text = en_pat.sub(lambda m: _TIGEL_EN_TO_FA.get(m.group(0).lower(), m.group(0)), text)
 
     # 3. Replace remaining known dictionary terms (without Piper harakat)

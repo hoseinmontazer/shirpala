@@ -39,6 +39,7 @@ REQUIREMENTS:
    - Format EVERY spoken turn on its own line starting strictly with `[HOST_A]: ` or `[HOST_B]: ` (6 to 10 alternating turns total).
    - In `fa.audio_script`:
      * Use clean Persian + standard English technical words (e.g. Kubernetes, Docker, Nginx, Envoy, Redis, PostgreSQL, eBPF, cgroup, CPU, RAM, DNS, API, p99, Knowly, podcast).
+     * CRITICAL: Keep standard English technical terms, commands and identifiers EXACTLY as written in English — never Persianize/transliterate them: SELECT FOR UPDATE, pg_stat_activity, wait_event_type, blocking PID, throttled periods, connection pool exhaustion, PgBouncer, MySQL, API gateway, latency sensitive, idle, duration, state, waiting. The speech normalizer converts these to correct Persian phonetics automatically.
      * Never invent personal names ("من فلانی هستم" forbidden).
      * Keep sentences crisp and conversational for natural speech synthesis.
      * Avoid markdown (`#`, `*`, backticks, parentheses) inside `audio_script`.
