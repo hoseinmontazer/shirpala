@@ -149,6 +149,13 @@ def prepare_audio_script(
         for p in content_body.split("\n\n"):
             p_strip = p.strip()
             if not p_strip.startswith(("#", "```", "|", "- ", "1. ", "http")):
+                # Skip paragraphs that are predominantly English (e.g. untranslated source
+                # summary leaking from the mock-fallback path). Phonetizing raw English
+                # paragraphs produces garbage speech; better to omit than to mangle.
+                eng_word_count = len(re.findall(r'\b[A-Za-z]{3,}\b', p_strip))
+                total_words = len(p_strip.split())
+                if total_words > 0 and eng_word_count / max(total_words, 1) > 0.5:
+                    continue  # skip English-heavy paragraph
                 cleaned_p = fa_cleaner(p_strip)
                 if len(cleaned_p) > 60:
                     body_paras.append(cleaned_p)

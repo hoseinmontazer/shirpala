@@ -245,14 +245,19 @@ def generate_mock_translation(article: Dict[str, Any]) -> Dict[str, Any]:
     """Fallback bilingual generator when no LLM API is available."""
     title = article.get("title", "Modern Systems & Cloud Infrastructure Update")
     slug = re.sub(r'[^a-zA-Z0-9]+', '-', article.get("title", "tech-post")).strip('-').lower()[:40] or "tech-update"
-    
+
+    # The raw source summary is typically English. Do NOT paste it into the Persian body —
+    # TTS would phonetize it into garbage. Use a neutral Persian placeholder instead.
+    raw_summary = (article.get("summary") or "").strip()
+    summary_is_english = bool(raw_summary) and len(re.findall(r'\b[A-Za-z]{3,}\b', raw_summary)) > len(raw_summary.split()) * 0.5
+
     fa_body = f"""تحلیل و بررسی عمیق آخرین تحولات فنی مطرح شده توسط **{article.get('source_name', 'منبع مرجع')}**.
 
 ## معماری و چالش‌های فنی
 
 موضوع اصلی پیرامون «{article.get('title', '')}» است. در سیستم‌های ابری توزیع‌شده مدرن، بهینه‌سازی منابع و ایزوله‌سازی کارآمد دغدغه بنیادین تیم‌های SRE است.
 
-{article.get('summary', 'این گزارش شامل بررسی معماری و بهبودهای فنی سرویس‌ها می‌باشد.')}
+{'' if summary_is_english else raw_summary or 'این گزارش شامل بررسی معماری و بهبودهای فنی سرویس‌ها می‌باشد.'}
 
 ## نکات کلیدی برای تیم‌های دواپس
 
