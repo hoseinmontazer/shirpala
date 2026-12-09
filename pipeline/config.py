@@ -41,10 +41,10 @@ TIGEL_TTS_URL = os.getenv("TIGEL_TTS_URL", "https://api.tigen.ir").rstrip("/")
 TIGEL_TTS_API_KEY = os.getenv("TIGEL_TTS_API_KEY", "").strip()
 _raw_tigel_voices = os.getenv("TIGEL_TTS_VOICES", "arman,mehdi,sahar,razieh")
 TIGEL_TTS_VOICES = [v.strip() for v in _raw_tigel_voices.split(",") if v.strip()] or ["arman", "mehdi", "sahar", "razieh"]
-# Prefer fish-speech when the Nexus host has it healthy; piper is the reliable FA fallback.
-TTS_MODEL = os.getenv("TTS_MODEL", "fish-speech")
+# Nexus speech chain: Tigel's own model first, then piper as the reliable FA safety net.
+TTS_MODEL = os.getenv("TTS_MODEL", "tigel-tts-fa-v1")
 TTS_FALLBACK_MODEL = os.getenv("TTS_FALLBACK_MODEL", "piper")
-TTS_VOICE = os.getenv("TTS_VOICE", "default")  # fish-speech default; piper uses fa_IR-amir-medium
+TTS_VOICE = os.getenv("TTS_VOICE", "default")  # "default" -> sahar on tigel-tts; piper uses fa_IR-amir-medium
 TTS_VOICE_PIPER = os.getenv("TTS_VOICE_PIPER", "fa_IR-amir-medium")
 TTS_VOICE_EN = os.getenv("TTS_VOICE_EN", "en-US-AndrewMultilingualNeural")
 TTS_VOICE_EN_PIPER = os.getenv("TTS_VOICE_EN_PIPER", "en_US-lessac-medium")

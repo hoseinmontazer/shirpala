@@ -312,6 +312,10 @@ def _is_audio_bytes(data: bytes) -> bool:
 def _nexus_voice_for_model(model: str, lang: str = "fa") -> str:
     """Pick a voice id compatible with the selected Nexus speech model."""
     model_l = (model or "").lower()
+    if "tigel" in model_l:
+        # Tigel voices: arman, mehdi, sahar, razieh. Anything else (edge/piper/"default") -> sahar.
+        v = (TTS_VOICE or "").strip().lower()
+        return v if v in ("arman", "mehdi", "sahar", "razieh") else "sahar"
     if "fish" in model_l:
         # Edge Neural voice names are invalid for fish-speech.
         if TTS_VOICE and ("Farid" in TTS_VOICE or "Dilara" in TTS_VOICE or "Neural" in TTS_VOICE):
@@ -342,6 +346,8 @@ def _call_nexus_single_chunk(
         payload["response_format"] = response_format
     elif "fish" in (model or "").lower():
         payload["response_format"] = "mp3"
+    elif "tigel" in (model or "").lower():
+        payload["response_format"] = "wav"
 
     # fish-speech can hang when the manual container is unhealthy; fail fast to piper.
     if timeout is None:
