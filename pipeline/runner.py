@@ -14,6 +14,7 @@ from .auditor import audit_and_clean_post
 from .publisher import publish_post
 from .audio_generator import generate_post_audio
 from .transcriber import transcribe_audio_file
+from .cover_generator import resolve_post_covers
 from .telegram_publisher import broadcast_to_telegram, send_telegram_quiz, test_telegram_connection
 
 def _process_prepared_post(
@@ -23,18 +24,23 @@ def _process_prepared_post(
     image_url: str,
     enable_tts: bool,
 ) -> Tuple[bool, bool]:
-    """Audit, synthesize audio, publish to Hugo, and broadcast to Telegram."""
+    """Audit, synthesize audio, resolve relevant cover images, publish to Hugo, and broadcast to Telegram."""
     print("[Step 3/5] Running Quality & Schema Audit...")
     is_approved, score, audited_post, audit_notes = audit_and_clean_post(
         post_data=translation,
         source_url=source_url,
         min_score=AUDIT_MIN_SCORE,
     )
-    # Preserve optional metadata (e.g. hook, content_kind) for Telegram formatting
-    if translation.get("content_kind"):
-        audited_post["content_kind"] = translation["content_kind"]
-    if isinstance(translation.get("fa"), dict) and translation["fa"].get("hook") and isinstance(audited_post.get("fa"), dict):
-        audited_post["fa"]["hook"] = translation["fa"]["hook"]
+    # Preserve optional metadata (e.g. hook, telegram_bullets, code_snippet, content_kind)
+    post_format = translation.get("content_kind") or audited_post.get("content_kind") or "deep_dive"
+    audited_post["content_kind"] = post_format
+    if isinstance(translation.get("fa"), dict) and isinstance(audited_post.get("fa"), dict):
+        for extra_k in ("hook", "telegram_bullets", "code_snippet", "audio_script"):
+            if translation["fa"].get(extra_k) and not audited_post["fa"].get(extra_k):
+                audited_post["fa"][extra_k] = translation["fa"][extra_k]
+    if isinstance(translation.get("en"), dict) and isinstance(audited_post.get("en"), dict):
+        if translation["en"].get("audio_script") and not audited_post["en"].get("audio_script"):
+            audited_post["en"]["audio_script"] = translation["en"]["audio_script"]
 
     for note in audit_notes:
         print(f"  • {note}")
@@ -63,7 +69,24 @@ def _process_prepared_post(
     else:
         print("[Step 4/5] Audio generation skipped (TTS disabled or post not approved).")
 
-    print(f"[Step 5/5] Publishing to Hugo (Approved: {is_approved}, Score: {score}/100)...")
+    # Resolve/download source image OR generate topic-aware per-post cover BEFORE publishing
+    cover_info: Dict[str, Any] = {}
+    try:
+        _fa_meta = audited_post.get("fa") or {}
+        _en_meta = audited_post.get("en") or {}
+        cover_info = resolve_post_covers(
+            slug=slug,
+            fa_title=_fa_meta.get("title", ""),
+            en_title=_en_meta.get("title", ""),
+            tags=_fa_meta.get("tags", []) or [],
+            post_format=post_format,
+            source_name=audited_post.get("source_name", ""),
+            image_url=image_url,
+        )
+    except Exception as _e:
+        print(f"⚠️ Cover generation warning: {_e}")
+
+    print(f"[Step 5/5] Publishing to Hugo (Approved: {is_approved}, Score: {score}/100, Format: {post_format})...")
     result_files = publish_post(
         post_data=audited_post,
         is_approved=is_approved,
@@ -71,21 +94,8 @@ def _process_prepared_post(
         audit_notes=audit_notes,
         article_id=article_id,
         audio_url=audio_urls,
+        cover_urls={"fa": cover_info.get("fa_cover"), "en": cover_info.get("en_cover")},
     )
-
-    # Generate the per-post branded cover card (title baked in) BEFORE Telegram
-    # broadcast, so the channel photo and the Hugo featuredImage are the same
-    # relevant visual — never the generic site avatar.
-    try:
-        from .telegram_publisher import _resolve_cover_for_post
-        _fa_meta = audited_post.get("fa") or {}
-        _resolve_cover_for_post(
-            _fa_meta.get("title", ""),
-            _fa_meta.get("tags", []) or [],
-            slug,
-        )
-    except Exception as _e:
-        print(f"⚠️ Cover generation warning: {_e}")
 
     if is_approved:
         if isinstance(result_files, dict):
@@ -103,6 +113,7 @@ def _process_prepared_post(
                 audio_urls=audio_urls,
                 slug=slug,
                 image_url=image_url,
+                cover_image=cover_info.get("telegram_image"),
             )
         except Exception as e:
             print(f"⚠️ Telegram broadcast warning: {e}")

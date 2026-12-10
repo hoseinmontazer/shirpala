@@ -29,7 +29,9 @@ def format_hugo_post(
     pub_date: Optional[str] = None,
     audio_url: Optional[str] = None,
     lang: str = "fa",
-    translation_key: Optional[str] = None
+    translation_key: Optional[str] = None,
+    cover_url: Optional[str] = None,
+    post_format: str = "deep_dive",
 ) -> str:
     """Format markdown content with clean Hugo TOML frontmatter and audio player."""
     date_str = pub_date or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -49,12 +51,11 @@ def format_hugo_post(
 
     trans_key_line = f'translationKey = "{translation_key}"\n' if translation_key else ""
     audio_frontmatter = f'audio = ["{audio_url}"]\n' if audio_url else ""
-    # Featured image: hugo-coder single.html renders .Params.featuredImage at the
-    # top of every post. Use the per-post generated cover card (title baked in);
-    # falls back to the site avatar only if the cover wasn't generated.
+    # Featured image: hugo-coder single.html & card layouts render .Params.featuredImage
     _fm_slug = post_data.get("slug") or translation_key or "tech-post"
-    cover_rel = f"/images/covers/{_fm_slug}.jpg"
-    featured_line = f'featuredImage = "{cover_rel}"\n'
+    resolved_cover = (cover_url or "").strip() or f"/images/covers/{_fm_slug}.jpg"
+    featured_line = f'featuredImage = "{resolved_cover}"\n'
+    format_line = f'post_format = "{(post_format or "deep_dive").strip()}"\n'
 
     # Persist spoken narration so TTS regen does not fall back to mixed article body.
     audio_script_raw = post_data.get("audio_script", "")
@@ -72,7 +73,7 @@ tags = [{tags_formatted}]
 categories = [{categories_formatted}]
 author = "{author}"
 link = "{link}"
-{trans_key_line}{featured_line}{audio_frontmatter}{audio_script_block}audit_score = {audit_score}
+{trans_key_line}{format_line}{featured_line}{audio_frontmatter}{audio_script_block}audit_score = {audit_score}
 +++
 {post_data.get("content_markdown", "").strip()}
 """
@@ -84,13 +85,16 @@ def publish_post(
     audit_score: int,
     audit_notes: List[str],
     article_id: Optional[int] = None,
-    audio_url: Optional[Union[str, Dict[str, Optional[str]]]] = None
+    audio_url: Optional[Union[str, Dict[str, Optional[str]]]] = None,
+    cover_urls: Optional[Dict[str, Optional[str]]] = None,
 ) -> Union[Path, Dict[str, Path]]:
     """
     Write post to Hugo content directories and optionally trigger rebuild.
     Handles bilingual articles ({fa: ..., en: ..., slug: ...})
     and legacy single-language articles.
     """
+    post_format = post_data.get("content_kind") or "deep_dive"
+
     # 1. Bilingual Publishing
     if "fa" in post_data and "en" in post_data:
         POSTS_FA_DIR.mkdir(parents=True, exist_ok=True)
@@ -108,6 +112,9 @@ def publish_post(
         elif isinstance(audio_url, str):
             fa_audio = audio_url
 
+        fa_cover = cover_urls.get("fa") if isinstance(cover_urls, dict) else None
+        en_cover = cover_urls.get("en") if isinstance(cover_urls, dict) else None
+
         # Persian Post
         fa_file = POSTS_FA_DIR / f"{slug}.md"
         fa_content = format_hugo_post(
@@ -117,7 +124,9 @@ def publish_post(
             pub_date=pub_date,
             audio_url=fa_audio,
             lang="fa",
-            translation_key=slug
+            translation_key=slug,
+            cover_url=fa_cover,
+            post_format=post_format,
         )
         with open(fa_file, "w", encoding="utf-8") as f:
             f.write(fa_content)
@@ -131,7 +140,9 @@ def publish_post(
             pub_date=pub_date,
             audio_url=en_audio,
             lang="en",
-            translation_key=slug
+            translation_key=slug,
+            cover_url=en_cover,
+            post_format=post_format,
         )
         with open(en_file, "w", encoding="utf-8") as f:
             f.write(en_content)

@@ -1,12 +1,52 @@
-<li>
-  <span class="date">{{ .Date | time.Format (.Site.Params.dateFormat | default "January 2, 2006" ) }}</span>
-  <a class="title" href="{{ .Params.externalLink | default .RelPermalink }}">
-    {{ .Title }}
-    {{ if or .Params.audio .Params.audio_file }}
-      <span class="post-audio-badge" title="{{ if eq .Language.Lang "fa" }}دارای نسخه صوتی{{ else }}Has audio narration{{ end }}">
-        <i class="fa-solid fa-headphones"></i>
-      </span>
-    {{ end }}
-  </a>
+{{ $isFa := eq .Language.Lang "fa" }}
+{{ $fmt := .Params.post_format | default "deep_dive" }}
+{{ $hasAudio := or .Params.audio .Params.audio_file }}
+<li class="post-card-item" data-format="{{ $fmt }}">
+  <article class="post-card">
+    <a class="post-card-media" href="{{ .Params.externalLink | default .RelPermalink }}">
+      {{ if .Params.featuredImage }}
+        <img src="{{ .Params.featuredImage | relURL }}" alt="{{ .Title }}" loading="lazy" />
+      {{ else }}
+        <div class="post-card-fallback fmt-bg-{{ $fmt }}">
+          <span class="fallback-brand">Knowly</span>
+        </div>
+      {{ end }}
+      <div class="post-card-media-badges">
+        {{ partial "posts/format-badge.html" . }}
+        {{ if $hasAudio }}
+          <span class="post-audio-pill" title="{{ if $isFa }}دارای نسخه صوتی{{ else }}Audio Podcast{{ end }}">
+            <i class="fa-solid fa-headphones"></i> {{ if $isFa }}صوتی{{ else }}Audio{{ end }}
+          </span>
+        {{ end }}
+      </div>
+    </a>
+    <div class="post-card-body">
+      <div class="post-card-meta">
+        <span class="date">
+          <i class="fa-regular fa-calendar"></i>
+          {{ .Date | time.Format (.Site.Params.dateFormat | default "January 2, 2006") }}
+        </span>
+        <span class="reading-dot">·</span>
+        <span class="reading-time">
+          <i class="fa-regular fa-clock"></i>
+          {{ i18n "reading_time" .ReadingTime }}
+        </span>
+      </div>
+      <h2 class="post-card-title">
+        <a href="{{ .Params.externalLink | default .RelPermalink }}">{{ .Title }}</a>
+      </h2>
+      {{ with .Description }}
+        <p class="post-card-desc">{{ . | truncate 145 }}</p>
+      {{ else }}
+        <p class="post-card-desc">{{ .Summary | plainify | truncate 145 }}</p>
+      {{ end }}
+      {{ with .Params.tags }}
+        <div class="post-card-tags">
+          {{ range first 3 . }}
+            <span class="tag-chip">#{{ . }}</span>
+          {{ end }}
+        </div>
+      {{ end }}
+    </div>
+  </article>
 </li>
-

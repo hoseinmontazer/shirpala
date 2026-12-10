@@ -14,6 +14,9 @@ from .translator import (
     call_nexusllm_api,
     call_gemini_api,
     extract_json_object,
+    _is_valid_english_block,
+    _generate_english_via_llm,
+    generate_mock_english_block,
 )
 
 ORIGINAL_TOPICS_FILE = PIPELINE_DIR / "original_topics.yaml"
@@ -193,6 +196,28 @@ def generate_original_post(topic: Dict[str, Any], db_path: Optional[Path] = None
     en_block = result_json.get("en", {})
     out_slug = re.sub(r"[^a-zA-Z0-9-]+", "-", result_json.get("slug", slug)).strip("-").lower() or slug
 
+    # Guarantee valid, rich English article even if the bilingual JSON omitted or truncated `en`
+    if not _is_valid_english_block(en_block, fa_block=fa_block):
+        synth_article = {
+            "title": topic["title"],
+            "summary": topic.get("angle", ""),
+            "source_name": topic.get("source_name", "Knowly Original"),
+            "url": "",
+            "default_tags": topic.get("tags", ["DevOps", "SRE"]),
+        }
+        if LLM_PROVIDER in ("nexusllm", "gemini") or NEXUSLLM_API_KEY or GEMINI_API_KEY:
+            print(f"[OriginalGen] Generating dedicated English original article for '{out_slug}'...")
+            generated_en = _generate_english_via_llm(
+                article=synth_article,
+                slug=out_slug,
+                fa_title=fa_block.get("title", topic["title"]),
+                post_format=kind if kind in ("battle", "war_story", "howto", "news_flash", "deep_dive") else "deep_dive",
+            )
+            if generated_en:
+                en_block = generated_en
+        if not _is_valid_english_block(en_block, fa_block=fa_block):
+            en_block = generate_mock_english_block(synth_article, post_format=kind)
+
     bilingual_data = {
         "slug": out_slug,
         "source_name": topic.get("source_name", "Knowly Original"),
@@ -210,6 +235,7 @@ def generate_original_post(topic: Dict[str, Any], db_path: Optional[Path] = None
         slug=out_slug,
         tags=",".join(fa_block.get("tags", [])),
         categories=",".join(fa_block.get("categories", [])),
+        content_kind=kind,
         db_path=db_path,
     )
 

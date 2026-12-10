@@ -10,6 +10,8 @@ link = "https://kubernetes.io/blog/2026/09/22/sig-apps-spotlight/"
 translationKey = "kubernetes-sig-apps-workload-resilience-and-ai-readiness"
 audio = ["/audio/posts/kubernetes-sig-apps-workload-resilience-and-ai-readiness-fa.mp3"]
 audit_score = 100
+featuredImage = "/images/covers/kubernetes-sig-apps-workload-resilience-and-ai-readiness.jpg"
+post_format = "deep_dive"
 +++
 ## چالش‌های بنیادین در مدیریت بارهای کاری مدرن
 با گذشت زمان از دوران اولیه کوبرنتیز، تمرکز اصلی از صرفاً اجرای کانتینرها به سمت مدیریت چرخه حیات پیچیده‌تر بارهای کاری (Workload Lifecycles) تغییر کرده است. در محیط‌های مدرن، پلتفرم‌ها باید همزمان خدمات وب بدون حالت (Stateless)، پایگاه‌های داده با حالت (Stateful)، پردازش دسته‌ای (Batch) و بارهای کاری هوش مصنوعی را مدیریت کنند، در حالی که در برابر خطاهای زیرساختی، مقیاس‌پذیری و ارتقاها مقاوم بمانند. گروه ویژه علاقه‌مندی اپلیکیشن‌ها (SIG Apps) مسئولیت کنترلرهای هسته‌ای مانند `Deployment`, `StatefulSet`, `DaemonSet`, `Job` و `CronJob` را بر عهده دارد. این کنترلرها تعیین‌کننده رفتارهای رول‌اوت (Rollout)، مقیاس‌دهی و بازیابی خودکار (Self-healing) هستند. جنت کوو (Janet Kuo) و ماسیج شولیک (Maciej Szulik)، دو از سه رئیس این گروه، بر این نکته تأکید دارند که SIG Apps دیگر صرفاً یک گروه نگهدارنده APIهای کلاسیک نیست، بلکه در حال تکامل برای پشتیبانی از الگوهای نسل بعدی مانند `Agent Sandbox` است.

@@ -1,0 +1,57 @@
+{{ define "title" }}
+  {{ title (i18n (lower .Title)) | default .Title }} · {{ .Site.Title }}
+{{ end }}
+{{ define "content" }}
+  {{ $isFa := eq .Language.Lang "fa" }}
+  <section class="container list posts-list-section">
+    <header class="posts-list-header">
+      <h1 class="title">
+        <a class="title-link" href="{{ .Permalink | safeURL }}">
+          {{ title (i18n (lower .Title)) | default .Title }}
+        </a>
+      </h1>
+      <p class="posts-list-subtitle">
+        {{ if $isFa }}
+          تحلیل‌های مهندسی، کالبدشکافی خرابی‌های پروداکشن، نبرد معماری‌ها و پادکست‌های تخصصی زیرساخت و لینوکس
+        {{ else }}
+          Engineering deep-dives, 3AM production war stories, architecture battles, tech radar briefs, and audio podcasts
+        {{ end }}
+      </p>
+      <div class="format-filter-bar" id="format-filter-bar">
+        <button type="button" class="filter-pill is-active" data-filter="all">{{ if $isFa }}همه مطالب{{ else }}All{{ end }}</button>
+        <button type="button" class="filter-pill" data-filter="deep_dive">🔬 {{ if $isFa }}تحلیل عمیق{{ else }}Deep Dive{{ end }}</button>
+        <button type="button" class="filter-pill" data-filter="battle">⚔️ {{ if $isFa }}نبرد معماری{{ else }}Battle{{ end }}</button>
+        <button type="button" class="filter-pill" data-filter="war_story">🔥 {{ if $isFa }}خرابی پروداکشن{{ else }}War Story{{ end }}</button>
+        <button type="button" class="filter-pill" data-filter="news_flash">⚡ {{ if $isFa }}رادار فناوری{{ else }}Tech Radar{{ end }}</button>
+        <button type="button" class="filter-pill" data-filter="howto">🛠 {{ if $isFa }}راهنمای عملی{{ else }}Cheat Sheet{{ end }}</button>
+      </div>
+    </header>
+    {{ .Content }}
+    <ul class="posts-card-grid" id="posts-card-grid">
+      {{- range .Paginator.Pages -}}
+        {{- .Render "li" -}}
+      {{- end -}}
+    </ul>
+
+    {{ partial "pagination.html" . }}
+  </section>
+
+  <script>
+    (function() {
+      const bar = document.getElementById("format-filter-bar");
+      const grid = document.getElementById("posts-card-grid");
+      if (!bar || !grid) return;
+      bar.addEventListener("click", function(e) {
+        const btn = e.target.closest(".filter-pill");
+        if (!btn) return;
+        const filter = btn.getAttribute("data-filter");
+        bar.querySelectorAll(".filter-pill").forEach(function(b) { b.classList.remove("is-active"); });
+        btn.classList.add("is-active");
+        grid.querySelectorAll(".post-card-item").forEach(function(card) {
+          const fmt = card.getAttribute("data-format");
+          card.style.display = (filter === "all" || fmt === filter) ? "" : "none";
+        });
+      });
+    })();
+  </script>
+{{ end }}

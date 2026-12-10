@@ -1,0 +1,13 @@
+{{ $isFa := eq .Language.Lang "fa" }}
+{{ $fmt := .Params.post_format | default "deep_dive" }}
+{{ if eq $fmt "battle" }}
+  <span class="post-format-badge fmt-battle">⚔️ {{ if $isFa }}نبرد معماری{{ else }}Architecture Battle{{ end }}</span>
+{{ else if eq $fmt "war_story" }}
+  <span class="post-format-badge fmt-war_story">🔥 {{ if $isFa }}خرابی پروداکشن{{ else }}3AM War Story{{ end }}</span>
+{{ else if eq $fmt "news_flash" }}
+  <span class="post-format-badge fmt-news_flash">⚡ {{ if $isFa }}رادار فناوری{{ else }}Tech Radar{{ end }}</span>
+{{ else if eq $fmt "howto" }}
+  <span class="post-format-badge fmt-howto">🛠 {{ if $isFa }}راهنمای عملی{{ else }}Cheat Sheet{{ end }}</span>
+{{ else }}
+  <span class="post-format-badge fmt-deep_dive">🔬 {{ if $isFa }}تحلیل عمیق{{ else }}Deep Dive{{ end }}</span>
+{{ end }}

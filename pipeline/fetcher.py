@@ -38,7 +38,12 @@ def _is_valid_article_image(img_url: str) -> bool:
     if not img_url or not img_url.startswith(("http://", "https://")):
         return False
     lower = img_url.lower()
-    if any(skip in lower for skip in ("favicon", "avatar", "logo-small", "1x1", "pixel", ".svg", "badge")):
+    skip_tokens = (
+        "favicon", "avatar", "logo-small", "1x1", "pixel", ".svg", "badge",
+        "lwn-logo", "penguin-logo", "gravatar", "icon-", "apple-touch-icon",
+        "site-logo", "brand-logo",
+    )
+    if any(skip in lower for skip in skip_tokens):
         return False
     return True
 
@@ -57,13 +62,13 @@ def extract_article_image(url: str, timeout: int = 8) -> str:
     )
     try:
         with opener.open(req, timeout=timeout) as resp:
-            html_text = resp.read().decode("utf-8", errors="replace")[:120000]
+            html_text = resp.read().decode("utf-8", errors="replace")[:150000]
     except Exception:
         return ""
 
     meta_patterns = [
-        r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
-        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']',
+        r'<meta[^>]+(?:property|name)=["\'](?:og:image:secure_url|og:image|twitter:image:src|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image:secure_url|og:image|twitter:image:src|twitter:image)["\']',
     ]
     for pat in meta_patterns:
         m = re.search(pat, html_text, flags=re.IGNORECASE)
@@ -74,7 +79,7 @@ def extract_article_image(url: str, timeout: int = 8) -> str:
 
     article_match = re.search(r'<(?:article|main)[^>]*>([\s\S]*?)</(?:article|main)>', html_text, re.IGNORECASE)
     scope = article_match.group(1) if article_match else html_text
-    for m in re.finditer(r'<img[^>]+src=["\']([^"\']+)["\']', scope, flags=re.IGNORECASE):
+    for m in re.finditer(r'<img[^>]+(?:data-src|src)=["\']([^"\']+)["\']', scope, flags=re.IGNORECASE):
         candidate = urllib.parse.urljoin(url, unescape(m.group(1).strip()))
         if _is_valid_article_image(candidate):
             return candidate

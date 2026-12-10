@@ -2,9 +2,19 @@
   {{ .Title }} · {{ .Site.Title }}
 {{ end }}
 {{ define "content" }}
-  <section class="container post">
+  {{ $isFa := eq .Language.Lang "fa" }}
+  <section class="container post post-enhanced">
     <article>
-      <header>
+      <header class="post-header-enhanced">
+        <div class="post-badges-row">
+          {{ partial "posts/format-badge.html" . }}
+          {{ if or .Params.audio .Params.audio_file }}
+            <span class="post-audio-pill">
+              <i class="fa-solid fa-headphones"></i>
+              {{ if $isFa }}همراه با پادکست صوتی{{ else }}Audio Edition Included{{ end }}
+            </span>
+          {{ end }}
+        </div>
         <div class="post-title">
           <h1 class="title">
             <a class="title-link" href="{{ .Permalink | safeURL }}">
@@ -12,6 +22,9 @@
             </a>
           </h1>
         </div>
+        {{ with .Description }}
+          <p class="post-lead-desc">{{ . }}</p>
+        {{ end }}
         <div class="post-meta">
           <div class="date">
             <span class="posted-on">
@@ -24,8 +37,13 @@
               <i class="fa-solid fa-clock" aria-hidden="true"></i>
               {{ i18n "reading_time" .ReadingTime }}
             </span>
+            {{ with .Params.author }}
+              <span class="post-author-inline">
+                <i class="fa-solid fa-user-pen" aria-hidden="true"></i>
+                {{ . }}
+              </span>
+            {{ end }}
           </div>
-          {{ with .GetTerms "authors" }}{{ partial "taxonomy/authors.html" . }}{{ end }}
           {{ with .GetTerms "categories" }}{{ partial "taxonomy/categories.html" . }}{{ end }}
           {{ with .GetTerms "tags" }}{{ partial "taxonomy/tags.html" . }}{{ end }}
         </div>
@@ -43,14 +61,54 @@
         </div>
       {{ end }}
 
+      {{ if .Params.featuredImage }}
+        <figure class="post-hero-cover">
+          <img src="{{ .Params.featuredImage | relURL }}" alt="{{ .Title }}" />
+        </figure>
+      {{ end }}
+
       {{ partial "posts/audio.html" . }}
 
-      <div class="post-content">
-        {{ if .Params.featuredImage }}
-          <img src="{{ .Params.featuredImage | relURL }}" alt="Featured image"/>
-        {{ end }}
+      {{ if in .TableOfContents "<li>" }}
+        <details class="post-toc-box" open>
+          <summary>
+            <i class="fa-solid fa-list-ul"></i>
+            {{ if $isFa }}فهرست مطالب این مقاله{{ else }}Table of Contents{{ end }}
+          </summary>
+          <div class="post-toc-inner">
+            {{ .TableOfContents }}
+          </div>
+        </details>
+      {{ end }}
+
+      <div class="post-content" id="post-article-content">
         {{ .Content }}
       </div>
+
+      {{ with .Params.link }}
+        <div class="post-source-card">
+          <div class="source-card-icon"><i class="fa-solid fa-arrow-up-right-from-square"></i></div>
+          <div class="source-card-body">
+            <div class="source-card-label">{{ if $isFa }}منبع اصلی و مستندات مرجع{{ else }}Original Reference & Source Material{{ end }}</div>
+            <a href="{{ . }}" target="_blank" rel="noopener noreferrer" class="source-card-url">{{ . }}</a>
+          </div>
+        </div>
+      {{ end }}
+
+      <nav class="post-prev-next" aria-label="Post navigation">
+        {{ with .PrevInSection }}
+          <a class="post-nav-card prev" href="{{ .RelPermalink }}">
+            <span class="nav-dir">{{ if $isFa }}مطلب قبلی &rarr;{{ else }}&larr; Previous{{ end }}</span>
+            <span class="nav-title">{{ .Title }}</span>
+          </a>
+        {{ end }}
+        {{ with .NextInSection }}
+          <a class="post-nav-card next" href="{{ .RelPermalink }}">
+            <span class="nav-dir">{{ if $isFa }}&larr; مطلب بعدی{{ else }}Next &rarr;{{ end }}</span>
+            <span class="nav-title">{{ .Title }}</span>
+          </a>
+        {{ end }}
+      </nav>
 
       <footer>
         {{ partial "posts/series.html" . }}
@@ -66,5 +124,31 @@
 
     {{ partial "posts/math.html" . }}
   </section>
-{{ end }}
 
+  <script>
+    (function() {
+      var container = document.getElementById("post-article-content");
+      if (!container) return;
+      var isFa = document.documentElement.lang === "fa";
+      container.querySelectorAll("pre").forEach(function(pre) {
+        if (pre.querySelector(".code-copy-btn")) return;
+        pre.style.position = "relative";
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "code-copy-btn";
+        btn.textContent = isFa ? "کپی" : "Copy";
+        btn.addEventListener("click", function() {
+          var code = pre.querySelector("code");
+          var text = code ? code.innerText : pre.innerText;
+          if (navigator.clipboard) {
+            navigator.clipboard.writeText(text).then(function() {
+              btn.textContent = isFa ? "کپی شد!" : "Copied!";
+              setTimeout(function() { btn.textContent = isFa ? "کپی" : "Copy"; }, 1800);
+            });
+          }
+        });
+        pre.appendChild(btn);
+      });
+    })();
+  </script>
+{{ end }}

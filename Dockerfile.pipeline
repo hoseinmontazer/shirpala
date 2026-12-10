@@ -5,11 +5,14 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Install curl and ca-certificates
+# Install curl, ca-certificates, ffmpeg, and libraqm/fribidi/harfbuzz for Pillow RTL Persian text shaping
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     ffmpeg \
+    libraqm0 \
+    libfribidi0 \
+    libharfbuzz0b \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

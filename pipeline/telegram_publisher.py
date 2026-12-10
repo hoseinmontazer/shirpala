@@ -68,150 +68,49 @@ def _download_image_bytes(image_url: str, timeout: int = 12) -> Optional[Tuple[b
     return None
 
 
-# ---------------------------------------------------------------------------
-# Generated cover cards: when the source article has no reachable image, we
-# render a branded cover with the post title instead of reusing avatar.jpg.
-# ---------------------------------------------------------------------------
-try:
-    from PIL import Image as _PILImage, ImageDraw as _PILImageDraw, ImageFont as _PILImageFont
-    _PIL_OK = True
-except ImportError:
-    _PIL_OK = False
-_COVER_THEME_PALETTE = [
-    ((13, 27, 42), (30, 96, 146), (240, 165, 0)),   # navy / steel blue / amber
-    ((26, 15, 46), (88, 44, 140), (255, 121, 198)), # deep purple / violet / pink
-    ((8, 33, 24), (22, 101, 82), (190, 230, 120)),  # forest / green / lime
-    ((40, 16, 12), (140, 50, 30), (255, 170, 90)),  # ember / rust / orange
-    ((12, 30, 38), (24, 90, 110), (120, 220, 230)), # midnight / teal / cyan
-]
+from .cover_generator import (
+    COVERS_DIR,
+    _download_and_save_source_image,
+    generate_branded_cover,
+    resolve_post_covers,
+)
 
 
-def _wrap_title_text(title: str, font, draw, max_width: int) -> list:
-    """Greedy word-wrap (Latin) / char-based wrap fallback for Persian titles."""
-    lines: list = []
-    for para in title.splitlines():
-        para = para.strip()
-        if not para:
-            continue
-        if " " in para:
-            cur = ""
-            for word in para.split():
-                trial = f"{cur} {word}".strip()
-                if draw.textlength(trial, font=font) <= max_width or not cur:
-                    cur = trial
-                else:
-                    lines.append(cur)
-                    cur = word
-            if cur:
-                lines.append(cur)
-        else:
-            # no spaces — break by character clusters
-            cur = ""
-            for ch in para:
-                trial = cur + ch
-                if draw.textlength(trial, font=font) <= max_width or not cur:
-                    cur = trial
-                else:
-                    lines.append(cur)
-                    cur = ch
-            if cur:
-                lines.append(cur)
-        if len(lines) >= 4:
-            break
-    return lines[:4]
+def _generate_cover_image(title: str, tags: list, out_path: Path, post_format: str = "deep_dive", lang: str = "fa") -> bool:
+    """Delegate cover card rendering to pipeline.cover_generator."""
+    return generate_branded_cover(
+        title=title,
+        tags=tags or [],
+        out_path=out_path,
+        post_format=post_format,
+        lang=lang,
+    )
 
 
-def _generate_cover_image(title: str, tags: list, out_path: Path) -> bool:
-    """Render a 1280x640 branded cover card with the post title baked in.
-
-    Uses Vazirmatn (Persian-capable) when available; falls back to DejaVu.
-    Returns True on success.
-    """
-    if not _PIL_OK:
-        return False
-    Image, ImageDraw, ImageFont = _PILImage, _PILImageDraw, _PILImageFont
-
-    W, H = 1280, 640
-    bg_dark, bg_mid, accent = _COVER_THEME_PALETTE[hash(title) % len(_COVER_THEME_PALETTE)]
-
-    img = Image.new("RGB", (W, H), bg_dark)
-    draw = ImageDraw.Draw(img, "RGBA")
-
-    # layered geometric background: diagonal bands + circles
-    for i, alpha in enumerate((26, 40, 54)):
-        y0 = H - (i + 1) * 90
-        draw.polygon(
-            [(0, y0 + 120), (W, y0 - 60), (W, y0 + 60), (0, y0 + 240)],
-            fill=bg_mid + (alpha,),
-        )
-    draw.ellipse([W - 420, -180, W + 160, 400], outline=accent + (70,), width=3)
-    draw.ellipse([-160, H - 320, 260, H + 100], fill=bg_mid + (60,))
-    draw.rectangle([0, H - 14, W, H], fill=accent + (220,))
-
-    # fonts
-    font_path = BASE_DIR / "blog" / "static" / "images" / "Vazirmatn-Bold.ttf"
-    candidates = [
-        str(font_path),
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    ]
-    def _load(size: int):
-        for c in candidates:
-            try:
-                return ImageFont.truetype(c, size)
-            except Exception:
-                continue
-        return ImageFont.load_default()
-
-    title_size = 58
-    title_font = _load(title_size)
-    brand_font = _load(30)
-    tag_font = _load(26)
-
-    # brand strip
-    draw.text((60, 48), "🎙 Knowly  |  پادکست فنی", font=brand_font, fill=(235, 240, 245))
-    draw.line([(60, 108), (420, 108)], fill=accent + (200,), width=4)
-
-    # title block (vertical center-ish, max 4 lines)
-    margin = 80
-    max_w = W - margin * 2
-    lines = _wrap_title_text(title, title_font, draw, max_w)
-    # shrink font until it fits in 4 lines
-    while len(lines) > 4 and title_size > 34:
-        title_size -= 6
-        title_font = _load(title_size)
-        lines = _wrap_title_text(title, title_font, draw, max_w)
-    y = 200
-    line_h = title_font.size + 22
-    for ln in lines:
-        draw.text((margin, y), ln, font=title_font, fill=(248, 250, 252))
-        y += line_h
-
-    # tags row (bottom area)
-    tag_text = "  •  ".join(t.replace("_", " ") for t in (tags or [])[:3])
-    if tag_text:
-        draw.text((60, H - 90), tag_text[:90], font=tag_font, fill=(200, 210, 220))
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(out_path, "JPEG", quality=88)
-    return True
-
-
-def _resolve_cover_for_post(title: str, tags: list, slug: str) -> Optional[Tuple[bytes, str, str]]:
-    """Get (bytes, filename, content-type) for the post visual.
-
-    Priority: generated branded cover (always relevant — carries the title).
-    avatar.jpg is NOT used as a post visual anymore.
-    """
-    if not _PIL_OK:
-        return None
-    cache_dir = BASE_DIR / "blog" / "static" / "images" / "covers"
-    cache_path = cache_dir / f"{slug}.jpg"
+def _resolve_cover_for_post(
+    title: str,
+    tags: list,
+    slug: str,
+    post_format: str = "deep_dive",
+    lang: str = "fa",
+    source_name: str = "",
+) -> Optional[Tuple[bytes, str, str]]:
+    """Get (bytes, filename, content-type) for the post visual."""
+    suffix = "-en" if lang == "en" else ""
+    cache_path = COVERS_DIR / f"{slug}{suffix}.jpg"
     if cache_path.exists() and cache_path.stat().st_size > 1000:
         try:
             return cache_path.read_bytes(), cache_path.name, "image/jpeg"
         except OSError:
             pass
-    if _generate_cover_image(title or "", tags or [], cache_path):
+    if generate_branded_cover(
+        title=title or "",
+        tags=tags or [],
+        out_path=cache_path,
+        post_format=post_format,
+        lang=lang,
+        source_name=source_name,
+    ):
         try:
             return cache_path.read_bytes(), cache_path.name, "image/jpeg"
         except OSError:
@@ -299,60 +198,147 @@ def _build_telegram_caption(
     highlights: Optional[List[str]] = None,
     hook: Optional[str] = None,
     content_kind: Optional[str] = None,
+    telegram_bullets: Optional[List[str]] = None,
+    code_snippet: Optional[str] = None,
 ) -> str:
-    """Construct an engaging, beautifully formatted HTML message for Telegram."""
+    """Construct an engaging, format-specific HTML message for Telegram."""
     fa_url = f"{SITE_BASE_URL}/fa/posts/{slug}/"
     en_url = f"{SITE_BASE_URL}/en/posts/{slug}/"
     hashtags = _format_hashtags(tags)
-
-    if content_kind == "battle":
-        header = "⚔️ <b>نبرد معماری و مقایسه فنی (مناظره ۲ نفره)</b>"
-    elif content_kind == "war_story":
-        header = "🔥 <b>سناریوی خرابی پروداکشن (کالبدشکافی ۳ صبح)</b>"
-    elif is_podcast:
-        header = "🎙 <b>پادکست و تحلیل فنی نولی (Knowly)</b>"
-    else:
-        header = "🚀 <b>مقاله جدید در پایگاه فنی نولی (Knowly)</b>"
     channel_display = TELEGRAM_CHANNEL_ID if TELEGRAM_CHANNEL_ID.startswith("@") else "کانال نولی (Knowly)"
 
-    hook_block = f"💡 <i>{html.escape(hook.strip())}</i>\n\n" if (hook and hook.strip()) else ""
+    kind = (content_kind or "").strip().lower()
+    if not kind:
+        kind = "deep_dive" if is_podcast else "news_flash"
 
+    hook_clean = html.escape(hook.strip()) if (hook and hook.strip()) else ""
+    items = [b.strip() for b in (telegram_bullets or []) if b and b.strip()][:3]
+    if not items and highlights:
+        items = highlights[:3]
+
+    def _clamp(render_fn, desc_val: str) -> str:
+        out = render_fn(desc_val, True)
+        if len(out) > 1020:
+            out = render_fn(desc_val, False)
+        if len(out) > 1020 and len(desc_val) > 60:
+            excess = len(out) - 1005
+            trimmed = desc_val[: max(40, len(desc_val) - excess)].rstrip() + "..."
+            out = render_fn(trimmed, False)
+        if len(out) > 1020:
+            out = out[:1017] + "..."
+        return out
+
+    # Format 1: Architecture Battle (A vs B)
+    if kind == "battle":
+        header = "⚔️ <b>نبرد معماری و مقایسه فنی (کدام برنده است؟)</b>"
+        hook_line = f"💡 <i>{hook_clean}</i>\n\n" if hook_clean else ""
+        bullets_str = "\n".join(f"🆚 {html.escape(b)}" for b in items)
+        extra_base = f"\n\n📊 <b>محورهای نبرد:</b>\n{bullets_str}" if bullets_str else ""
+
+        def _render_battle(d: str, include_extra: bool) -> str:
+            extra = extra_base if include_extra else ""
+            return (
+                f"{header}\n\n"
+                f"{hook_line}"
+                f"📌 <b>{html.escape(title)}</b>\n\n"
+                f"📝 {html.escape(d)}{extra}\n\n"
+                f"💬 <i>شما در پروداکشن کدام گزینه را انتخاب می‌کنید؟</i>\n"
+                f"🔗 <a href=\"{fa_url}\">جدول مقایسه (فارسی)</a> | <a href=\"{en_url}\">English Battle</a>\n\n"
+                f"🏷 {hashtags}\n📡 {channel_display}"
+            )
+        return _clamp(_render_battle, description)
+
+    # Format 2: 3AM Production War Story (Postmortem)
+    if kind == "war_story":
+        header = "🔥 <b>پرونده خرابی ساعت ۳ صبح | Postmortem</b>"
+        symptom = hook_clean or html.escape(description)
+        bullets_str = "\n".join(f"🔍 {html.escape(b)}" for b in items)
+        extra_base = f"\n\n🧩 <b>ردپای دیباگ:</b>\n{bullets_str}" if bullets_str else ""
+
+        def _render_war(d: str, include_extra: bool) -> str:
+            extra = extra_base if include_extra else ""
+            return (
+                f"{header}\n\n"
+                f"📌 <b>{html.escape(title)}</b>\n\n"
+                f"🚨 <b>سناریوی بحران:</b> {symptom}\n"
+                f"🛠 <b>تحلیل و راه‌حل:</b> {html.escape(d)}{extra}\n\n"
+                f"🔗 <a href=\"{fa_url}\">کالبدشکافی کامل (فارسی)</a> | <a href=\"{en_url}\">English Postmortem</a>\n\n"
+                f"🏷 {hashtags}\n📡 {channel_display}"
+            )
+        return _clamp(_render_war, description)
+
+    # Format 3: Tech Radar / News Flash
+    if kind == "news_flash":
+        header = "⚡ <b>رادار فناوری نولی | آپدیت و خبر مهم</b>"
+        bullets_str = "\n".join(f"🔸 {html.escape(b)}" for b in items)
+        extra_base = f"\n\n📌 <b>چرا مهم است؟</b>\n{bullets_str}" if bullets_str else ""
+        hook_line = f"💬 <i>{hook_clean}</i>\n\n" if hook_clean else ""
+
+        def _render_news(d: str, include_extra: bool) -> str:
+            extra = extra_base if include_extra else ""
+            return (
+                f"{header}\n\n"
+                f"📰 <b>{html.escape(title)}</b>\n\n"
+                f"{hook_line}"
+                f"📋 {html.escape(d)}{extra}\n\n"
+                f"🌐 <a href=\"{fa_url}\">گزارش کامل فارسی</a> | <a href=\"{en_url}\">English Brief</a>\n\n"
+                f"🏷 {hashtags}\n📡 {channel_display}"
+            )
+        return _clamp(_render_news, description)
+
+    # Format 4: Hands-on Guide & Cheat Sheet
+    if kind == "howto":
+        header = "🛠 <b>راهنمای عملی و تقلب‌نامه (Cheat Sheet)</b>"
+        snip = (code_snippet or "").strip()
+        if snip:
+            extra_base = f"\n\n💻 <b>دستور/پیکربندی کلیدی:</b>\n<pre><code>{html.escape(snip[:240])}</code></pre>"
+        elif items:
+            bullets_str = "\n".join(f"✅ {html.escape(b)}" for b in items)
+            extra_base = f"\n\n📋 <b>گام‌های کلیدی:</b>\n{bullets_str}"
+        else:
+            extra_base = ""
+
+        def _render_howto(d: str, include_extra: bool) -> str:
+            extra = extra_base if include_extra else ""
+            return (
+                f"{header}\n\n"
+                f"📌 <b>{html.escape(title)}</b>\n\n"
+                f"📝 {html.escape(d)}{extra}\n\n"
+                f"📖 <a href=\"{fa_url}\">آموزش گام‌به‌گام (فارسی)</a> | <a href=\"{en_url}\">English Guide</a>\n\n"
+                f"🏷 {hashtags}\n📡 {channel_display}"
+            )
+        return _clamp(_render_howto, description)
+
+    # Format 5 (Default): Deep-Dive Architecture & Podcast
+    header = "🔬 <b>پادکست و تحلیل عمیق معماری نولی</b>" if is_podcast else "🔬 <b>تحلیل عمیق معماری | Knowly</b>"
+    hook_block = f"💡 <i>{hook_clean}</i>\n\n" if hook_clean else ""
+    num_emojis = ["1️⃣", "2️⃣", "3️⃣"]
     highlights_block = ""
-    if highlights:
-        bullet_lines = "\n".join(f"▫️ {html.escape(h)}" for h in highlights[:3])
+    if items:
+        bullet_lines = "\n".join(f"{num_emojis[idx]} {html.escape(h)}" for idx, h in enumerate(items[:3]))
         highlights_block = f"\n\n🧭 <b>سرفصل‌های کلیدی:</b>\n{bullet_lines}"
 
-    def _render(desc_text: str, extra_block: str) -> str:
+    def _render_deep(d: str, include_extra: bool) -> str:
+        extra = highlights_block if include_extra else ""
         return (
             f"{hook_block}"
             f"{header}\n\n"
             f"📌 <b>{html.escape(title)}</b>\n\n"
-            f"📝 {html.escape(desc_text)}"
-            f"{extra_block}\n\n"
+            f"📝 {html.escape(d)}{extra}\n\n"
             f"🌐 <b>مطالعه مقاله و کدهای معماری:</b>\n"
             f"🔗 <a href=\"{fa_url}\">نسخه فارسی در وب‌سایت</a>\n"
             f"🇬🇧 <a href=\"{en_url}\">English Architecture Deep-Dive</a>\n\n"
-            f"🏷 {hashtags}\n"
-            f"📡 {channel_display}"
+            f"🏷 {hashtags}\n📡 {channel_display}"
         )
 
-    caption_template = _render(description, highlights_block)
-    if len(caption_template) > 1020 and highlights_block:
-        caption_template = _render(description, "")
-
-    # Telegram caption limit is 1024 characters. Truncate description if needed.
-    if len(caption_template) > 1020:
-        excess = len(caption_template) - 1010
-        truncated_desc = description[:-excess].rstrip() + "..."
-        caption_template = _render(truncated_desc, "")
-
-    return caption_template
+    return _clamp(_render_deep, description)
 
 def broadcast_to_telegram(
     post_data: Dict[str, Any],
     audio_urls: Optional[Dict[str, Optional[str]]] = None,
     slug: Optional[str] = None,
     image_url: Optional[str] = None,
+    cover_image: Optional[Tuple[bytes, str, str]] = None,
 ) -> bool:
     """
     Broadcast a newly published article and its media (image + podcast audio) to Telegram.
@@ -370,10 +356,12 @@ def broadcast_to_telegram(
 
     # Extract Persian post metadata (preferred) or general
     fa_data = post_data.get("fa", post_data)
-    title = fa_data.get("title", "مقاله جدید شیرپالا")
+    title = fa_data.get("title", "مقاله جدید نولی")
     description = fa_data.get("description", "")
     tags = fa_data.get("tags", [])
     hook = fa_data.get("hook", "")
+    telegram_bullets = fa_data.get("telegram_bullets") or []
+    code_snippet = fa_data.get("code_snippet") or ""
     content_kind = post_data.get("content_kind", "")
     highlights = _extract_key_highlights(fa_data.get("content_markdown", ""))
 
@@ -393,18 +381,29 @@ def broadcast_to_telegram(
             if local_cand.exists():
                 audio_file_path = local_cand
 
-    downloaded_image = _download_image_bytes(image_url or "") if image_url else None
+    downloaded_image = cover_image
+    if downloaded_image is None and image_url:
+        downloaded_image = _download_image_bytes(image_url)
     if downloaded_image is None:
-        # No reachable article image → generate a branded cover card carrying
-        # the post title (avatar.jpg is NOT used as a post visual anymore).
-        downloaded_image = _resolve_cover_for_post(title, tags, slug_val)
+        downloaded_image = _resolve_cover_for_post(
+            title, tags, slug_val, post_format=content_kind or "deep_dive", lang="fa"
+        )
     photo_sent = False
 
     # 1. Send Photo card first if article has a visual/diagram image
     if downloaded_image:
         img_bytes, img_name, img_ctype = downloaded_image
         photo_caption = _build_telegram_caption(
-            title, description, slug_val, tags, is_podcast=False, highlights=highlights, hook=hook, content_kind=content_kind
+            title,
+            description,
+            slug_val,
+            tags,
+            is_podcast=False,
+            highlights=highlights,
+            hook=hook,
+            content_kind=content_kind,
+            telegram_bullets=telegram_bullets,
+            code_snippet=code_snippet,
         )
         print(f"[Telegram] Uploading article visual to channel ({TELEGRAM_CHANNEL_ID}): {img_name}...")
         try:
@@ -435,7 +434,16 @@ def broadcast_to_telegram(
             caption = f"🎧 <b>نسخه صوتی مقاله:</b> {html.escape(title)}\n🔗 <a href=\"{fa_url}\">مطالعه در وب‌سایت</a>"
         else:
             caption = _build_telegram_caption(
-                title, description, slug_val, tags, is_podcast=True, highlights=highlights, hook=hook, content_kind=content_kind
+                title,
+                description,
+                slug_val,
+                tags,
+                is_podcast=True,
+                highlights=highlights,
+                hook=hook,
+                content_kind=content_kind,
+                telegram_bullets=telegram_bullets,
+                code_snippet=code_snippet,
             )
         print(f"[Telegram] Uploading podcast audio to channel ({TELEGRAM_CHANNEL_ID}): {audio_file_path.name}...")
 
@@ -501,7 +509,16 @@ def broadcast_to_telegram(
 
     # 3. Fallback to rich text message (sendMessage)
     text_message = _build_telegram_caption(
-        title, description, slug_val, tags, is_podcast=False, highlights=highlights, hook=hook, content_kind=content_kind
+        title,
+        description,
+        slug_val,
+        tags,
+        is_podcast=False,
+        highlights=highlights,
+        hook=hook,
+        content_kind=content_kind,
+        telegram_bullets=telegram_bullets,
+        code_snippet=code_snippet,
     )
     print(f"[Telegram] Sending article text message to channel ({TELEGRAM_CHANNEL_ID})...")
 

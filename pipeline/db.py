@@ -27,6 +27,7 @@ def init_db(db_path: Optional[Path] = None):
                 slug TEXT,
                 tags TEXT,
                 categories TEXT,
+                content_kind TEXT DEFAULT 'deep_dive',
                 status TEXT NOT NULL DEFAULT 'FETCHED', -- FETCHED, TRANSLATED, APPROVED, FLAGGED, PUBLISHED, FAILED
                 audit_score INTEGER DEFAULT 0,
                 audit_notes TEXT,
@@ -35,6 +36,10 @@ def init_db(db_path: Optional[Path] = None):
                 published_at TIMESTAMP
             )
         """)
+        # Migrate existing DBs safely if content_kind column is missing
+        cols = {row[1] for row in cursor.execute("PRAGMA table_info(articles)").fetchall()}
+        if "content_kind" not in cols:
+            cursor.execute("ALTER TABLE articles ADD COLUMN content_kind TEXT DEFAULT 'deep_dive'")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_articles_url ON articles(url)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_articles_status ON articles(status)")
         cursor.execute("""
@@ -104,6 +109,7 @@ def record_translation(
     slug: str,
     tags: str,
     categories: str,
+    content_kind: str = "deep_dive",
     db_path: Optional[Path] = None
 ):
     with get_connection(db_path) as conn:
@@ -116,9 +122,10 @@ def record_translation(
                 slug = ?,
                 tags = ?,
                 categories = ?,
+                content_kind = ?,
                 status = 'TRANSLATED'
             WHERE id = ?
-        """, (translated_title, description, translated_content, slug, tags, categories, article_id))
+        """, (translated_title, description, translated_content, slug, tags, categories, content_kind, article_id))
         conn.commit()
 
 def record_audit_result(
@@ -160,6 +167,24 @@ def get_published_counts_by_source(db_path: Optional[Path] = None) -> Dict[str, 
             "SELECT source_name, count(*) as cnt FROM articles WHERE status = 'PUBLISHED' GROUP BY source_name"
         )
         return {row["source_name"]: row["cnt"] for row in cursor.fetchall()}
+
+
+def get_recent_formats(limit: int = 5, db_path: Optional[Path] = None) -> List[str]:
+    """Return content_kind of the most recently published articles for format diversity."""
+    try:
+        with get_connection(db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT content_kind FROM articles
+                WHERE status = 'PUBLISHED' AND content_kind IS NOT NULL AND content_kind != ''
+                ORDER BY COALESCE(published_at, created_at) DESC, id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [row["content_kind"] for row in rows]
+    except Exception:
+        return []
 
 
 def get_fetched_candidates(limit: int = 30, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:

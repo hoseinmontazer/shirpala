@@ -10,6 +10,8 @@ link = "https://kubernetes.io/blog/2026/10/06/kubernetes-cgroups-v2-shift/"
 translationKey = "kubernetes-cgroup-v2-migration-sre-guide"
 audio = ["/audio/posts/kubernetes-cgroup-v2-migration-sre-guide-en.mp3"]
 audit_score = 100
+featuredImage = "/images/covers/kubernetes-cgroup-v2-migration-sre-guide-en.jpg"
+post_format = "howto"
 +++
 
 ## Architectural Limitations of cgroup v1 and the Driver for Transition

@@ -6,6 +6,8 @@ tags = ["DevOps", "Networking", "IPAM", "Kubernetes"]
 author = "Hosein Montazer"
 translationKey = "ipam"
 audio = ["/audio/en/ipam-en.mp3"]
+featuredImage = "/images/covers/ipam-en.jpg"
+post_format = "howto"
 +++
 
 In infrastructure projects — especially within **Kubernetes**, **on-prem networks**, or **bare-metal environments** — proper IP address management is essential. That’s why I developed [`ipam`](https://github.com/hoseinmontazer/ipam), a lightweight and reliable tool for managing IP allocation in modern environments.

@@ -163,9 +163,13 @@ def audit_single_lang_data(
 
     # 5. Source Link Audit
     link = cleaned.get("link", "") or source_url
-    if not link or not link.startswith(("http://", "https://")):
+    if link:
+        if not link.startswith(("http://", "https://")):
+            score -= 10
+            notes.append("WARNING: Invalid source link.")
+    elif source_url:
         score -= 10
-        notes.append("WARNING: Invalid or missing source link.")
+        notes.append("WARNING: Missing source link.")
     cleaned["link"] = link
 
     final_score = max(0, min(100, score))
@@ -232,6 +236,7 @@ def audit_and_clean_post(
 
         cleaned_bilingual = {
             "slug": slug,
+            "content_kind": post_data.get("content_kind", "deep_dive"),
             "source_name": source_name,
             "link": source_link,
             "fa": fa_clean,

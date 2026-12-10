@@ -10,6 +10,8 @@ link = "https://lwn.net/Articles/1103429/"
 translationKey = "user-namespaces-file-capabilities-security-trouble"
 audio = ["/audio/posts/user-namespaces-file-capabilities-security-trouble-en.mp3"]
 audit_score = 100
+featuredImage = "/images/covers/user-namespaces-file-capabilities-security-trouble-en.jpg"
+post_format = "war_story"
 +++
 
 ## Introduction: Trust Boundaries in Container Sandboxing
