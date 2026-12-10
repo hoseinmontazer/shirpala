@@ -79,11 +79,25 @@ HUGO_REBUILD_ON_PUBLISH = os.getenv("HUGO_REBUILD_ON_PUBLISH", "true").lower() i
 MIN_BODY_WORD_COUNT = int(os.getenv("MIN_BODY_WORD_COUNT", "250"))
 AUTO_PUBLISH_APPROVED = os.getenv("AUTO_PUBLISH_APPROVED", "true").lower() in ("true", "1", "yes")
 
-# Telegram Channel Publishing
+# Telegram & Outbound Proxy Configuration
 TELEGRAM_ENABLED = os.getenv("TELEGRAM_ENABLED", "false").lower() in ("true", "1", "yes")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHANNEL_ID = os.getenv("TELEGRAM_CHANNEL_ID", "").strip()
 TELEGRAM_SEND_AUDIO = os.getenv("TELEGRAM_SEND_AUDIO", "true").lower() in ("true", "1", "yes")
 TELEGRAM_SEND_QUIZ = os.getenv("TELEGRAM_SEND_QUIZ", "true").lower() in ("true", "1", "yes")
 TELEGRAM_PROXY = os.getenv("TELEGRAM_PROXY", "").strip()
+OUTBOUND_PROXY = (
+    os.getenv("OUTBOUND_PROXY", "").strip()
+    or os.getenv("HTTPS_PROXY", "").strip()
+    or os.getenv("HTTP_PROXY", "").strip()
+    or os.getenv("ALL_PROXY", "").strip()
+    or TELEGRAM_PROXY
+)
 SITE_BASE_URL = os.getenv("SITE_BASE_URL", "https://blog.knowly.ir").rstrip("/")
+
+
+def get_outbound_proxies():
+    """Return requests-compatible proxies dict when OUTBOUND_PROXY is configured."""
+    if OUTBOUND_PROXY:
+        return {"http": OUTBOUND_PROXY, "https": OUTBOUND_PROXY}
+    return None

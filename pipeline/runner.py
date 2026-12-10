@@ -14,7 +14,7 @@ from .auditor import audit_and_clean_post
 from .publisher import publish_post
 from .audio_generator import generate_post_audio
 from .transcriber import transcribe_audio_file
-from .cover_generator import resolve_post_covers
+from .cover_generator import resolve_post_covers, backfill_all_covers
 from .telegram_publisher import broadcast_to_telegram, send_telegram_quiz, test_telegram_connection
 
 def _process_prepared_post(
@@ -248,6 +248,10 @@ def run_scheduled_daemon(schedule_times: Optional[List[str]] = None):
     print(f"⏰ Shirpala Multi-Slot Daemon active: {', '.join(schedule_times)} UTC "
           f"({len(schedule_times)} posts/day + daily quiz).")
     init_db()
+    try:
+        backfill_all_covers(fetch_remote=False)
+    except Exception as e:
+        print(f"⚠️ Startup cover backfill warning: {e}")
 
     if RUN_ON_STARTUP:
         print("Running startup warm-up (1 source post, no original, no quiz)...")
@@ -377,6 +381,10 @@ def main():
     # Command: telegram-test
     subparsers.add_parser("telegram-test", help="Test Telegram Bot credentials and channel message delivery")
 
+    # Command: backfill-covers
+    bf_parser = subparsers.add_parser("backfill-covers", help="Generate/attach covers for existing posts missing featuredImage")
+    bf_parser.add_argument("--fetch-remote", action="store_true", help="Attempt downloading remote og:image via proxy before generating covers")
+
     args = parser.parse_args()
 
     if args.command == "run" or args.command is None:
@@ -402,6 +410,8 @@ def main():
         show_stats()
     elif args.command == "telegram-test":
         test_telegram_connection()
+    elif args.command == "backfill-covers":
+        backfill_all_covers(fetch_remote=getattr(args, "fetch_remote", False))
 
 if __name__ == "__main__":
     main()

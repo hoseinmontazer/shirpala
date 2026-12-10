@@ -1,17 +1,36 @@
-import urllib.request
-import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
 import random
 import re
+import requests
 import yaml
 from html import unescape
 from typing import List, Dict, Any, Tuple, Optional
 from pathlib import Path
-from .config import SOURCES_FILE
+from .config import SOURCES_FILE, get_outbound_proxies
 from .db import is_url_processed, record_fetched_article
 
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+
+
+def _http_get_text(url: str, accept: str, timeout: int = 12, max_chars: Optional[int] = None) -> str:
+    """Fetch URL text using configured OUTBOUND_PROXY first, with direct fallback."""
+    headers = {"User-Agent": USER_AGENT, "Accept": accept}
+    proxies = get_outbound_proxies()
+    attempts = [proxies, None] if proxies else [None]
+
+    last_err = None
+    for px in attempts:
+        try:
+            resp = requests.get(url, headers=headers, proxies=px, timeout=timeout)
+            if resp.status_code == 200:
+                resp.encoding = resp.encoding or "utf-8"
+                text = resp.text
+                return text[:max_chars] if max_chars else text
+            last_err = RuntimeError(f"HTTP {resp.status_code}")
+        except Exception as e:
+            last_err = e
+    raise last_err or RuntimeError(f"Failed to fetch {url}")
 
 # Low-value or noise patterns to filter out
 DISALLOWED_TITLE_PATTERNS = [
@@ -52,17 +71,13 @@ def extract_article_image(url: str, timeout: int = 8) -> str:
     """Extract og:image, twitter:image, or first meaningful article image from a webpage."""
     if not url:
         return ""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        },
-    )
     try:
-        with opener.open(req, timeout=timeout) as resp:
-            html_text = resp.read().decode("utf-8", errors="replace")[:150000]
+        html_text = _http_get_text(
+            url,
+            accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            timeout=timeout,
+            max_chars=150000,
+        )
     except Exception:
         return ""
 
@@ -104,26 +119,19 @@ def _extract_feed_item_image(item: ET.Element, link: str) -> str:
 
 def extract_main_article(url: str, timeout: int = 8) -> str:
     """Scrape and extract article body from a webpage if feed summary is too brief."""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-        }
-    )
     try:
-        with opener.open(req, timeout=timeout) as resp:
-            html = resp.read().decode("utf-8", errors="replace")
-            # Strip non-content blocks
-            html = re.sub(r'<(script|style|nav|footer|header|aside|noscript)[^>]*>[\s\S]*?</\1>', ' ', html, flags=re.IGNORECASE)
-            
-            # Look for semantic article containers
-            article_match = re.search(r'<(?:article|main)[^>]*>([\s\S]*?)</(?:article|main)>', html, re.IGNORECASE)
-            target = article_match.group(1) if article_match else html
-
-            clean_text = clean_html(target)
-            return clean_text[:6500]
+        html = _http_get_text(
+            url,
+            accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            timeout=timeout,
+        )
+        # Strip non-content blocks
+        html = re.sub(r'<(script|style|nav|footer|header|aside|noscript)[^>]*>[\s\S]*?</\1>', ' ', html, flags=re.IGNORECASE)
+        # Look for semantic article containers
+        article_match = re.search(r'<(?:article|main)[^>]*>([\s\S]*?)</(?:article|main)>', html, re.IGNORECASE)
+        target = article_match.group(1) if article_match else html
+        clean_text = clean_html(target)
+        return clean_text[:6500]
     except Exception:
         return ""
 
@@ -151,16 +159,11 @@ def load_sources(file_path: Path = SOURCES_FILE) -> List[Dict[str, Any]]:
         return data.get("sources", [])
 
 def fetch_feed_xml(url: str, timeout: int = 15) -> str:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request(
+    return _http_get_text(
         url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "application/rss+xml, application/atom+xml, text/xml, */*"
-        }
+        accept="application/rss+xml, application/atom+xml, text/xml, */*",
+        timeout=timeout,
     )
-    with opener.open(req, timeout=timeout) as response:
-        return response.read().decode("utf-8", errors="replace")
 
 def parse_feed(xml_text: str, source: Dict[str, Any]) -> List[Dict[str, Any]]:
     items = []

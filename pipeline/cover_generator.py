@@ -17,8 +17,8 @@ import requests
 from pathlib import Path
 from typing import Optional, Tuple, List, Dict, Any
 
-from .config import BASE_DIR, GEMINI_API_KEY
-from .post_formats import POST_FORMATS
+from .config import BASE_DIR, GEMINI_API_KEY, POSTS_FA_DIR, POSTS_EN_DIR, get_outbound_proxies
+from .post_formats import POST_FORMATS, classify_post_format
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -297,20 +297,34 @@ def generate_branded_cover(
 
 def _download_and_save_source_image(image_url: str, slug: str, covers_dir: Path = COVERS_DIR) -> Optional[Tuple[str, bytes, str, str]]:
     """
-    Download a reachable remote article image and save it locally as a JPEG/PNG cover
-    under `blog/static/images/covers/{slug}.{ext}`.
+    Download a reachable remote article image (via OUTBOUND_PROXY if set, with direct fallback)
+    and save it locally as a JPEG/PNG cover under `blog/static/images/covers/{slug}.{ext}`.
     Returns (relative_hugo_url, bytes, filename, content_type) or None.
     """
     if not image_url or not image_url.startswith(("http://", "https://")):
         return None
+    proxies = get_outbound_proxies()
+    attempts = [proxies, None] if proxies else [None]
+    resp = None
+    for px in attempts:
+        try:
+            cand = requests.get(
+                image_url,
+                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"},
+                proxies=px,
+                timeout=12,
+            )
+            if cand.status_code == 200:
+                resp = cand
+                break
+        except Exception as e:
+            last_err = e
+    if resp is None:
+        return None
+
     try:
-        resp = requests.get(
-            image_url,
-            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"},
-            timeout=12,
-        )
         ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if resp.status_code != 200 or not ctype.startswith("image/") or not (2048 <= len(resp.content) <= 10 * 1024 * 1024):
+        if not ctype.startswith("image/") or not (2048 <= len(resp.content) <= 10 * 1024 * 1024):
             return None
 
         covers_dir.mkdir(parents=True, exist_ok=True)
@@ -452,3 +466,136 @@ def resolve_post_covers(
         "en_cover": en_rel,
         "telegram_image": tg_img,
     }
+
+
+def _parse_frontmatter_quick(text: str) -> Dict[str, Any]:
+    """Extract basic frontmatter keys (title, tags, link, featuredImage, post_format) from TOML/YAML."""
+    meta: Dict[str, Any] = {"tags": []}
+    lines = text.splitlines()
+    if not lines:
+        return meta
+    delim = "+++" if lines[0].strip() == "+++" else ("---" if lines[0].strip() == "---" else None)
+    if not delim:
+        return meta
+    for line in lines[1:]:
+        s = line.strip()
+        if s == delim:
+            break
+        if delim == "+++" and "=" in s:
+            k, v = s.split("=", 1)
+            k = k.strip()
+            v = v.strip()
+            if k in ("title", "link", "featuredImage", "post_format", "translationKey", "description"):
+                meta[k] = v.strip('"\'')
+            elif k == "tags" and v.startswith("["):
+                meta["tags"] = [t.strip().strip('"\'') for t in v.strip("[]").split(",") if t.strip()]
+        elif delim == "---" and ":" in s:
+            k, v = s.split(":", 1)
+            k = k.strip()
+            v = v.strip()
+            if k in ("title", "link", "featuredImage", "post_format", "translationKey", "description"):
+                meta[k] = v.strip('"\'')
+    return meta
+
+
+def _inject_cover_and_format(text: str, cover_url: str, post_format: str) -> str:
+    """Safely update or insert featuredImage and post_format in TOML or YAML frontmatter."""
+    import re
+    if text.startswith("+++"):
+        parts = text.split("+++", 2)
+        if len(parts) < 3:
+            return text
+        fm, body = parts[1], parts[2]
+        if re.search(r'(?m)^featuredImage\s*=', fm):
+            fm = re.sub(r'(?m)^featuredImage\s*=.*$', f'featuredImage = "{cover_url}"', fm)
+        else:
+            fm = fm.rstrip() + f'\nfeaturedImage = "{cover_url}"\n'
+        if not re.search(r'(?m)^post_format\s*=', fm):
+            fm = fm.rstrip() + f'\npost_format = "{post_format}"\n'
+        return "+++" + fm + "+++" + body
+
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) < 3:
+            return text
+        fm, body = parts[1], parts[2]
+        if re.search(r'(?m)^featuredImage\s*:', fm):
+            fm = re.sub(r'(?m)^featuredImage\s*:.*$', f'featuredImage: "{cover_url}"', fm)
+        else:
+            fm = fm.rstrip() + f'\nfeaturedImage: "{cover_url}"\n'
+        if not re.search(r'(?m)^post_format\s*:', fm):
+            fm = fm.rstrip() + f'\npost_format: "{post_format}"\n'
+        return "---" + fm + "---" + body
+
+    return text
+
+
+def backfill_all_covers(
+    fetch_remote: bool = False,
+    posts_fa_dir: Path = POSTS_FA_DIR,
+    posts_en_dir: Path = POSTS_EN_DIR,
+    covers_dir: Path = COVERS_DIR,
+) -> int:
+    """
+    Scan all FA and EN posts; for any post missing `featuredImage` or whose cover file
+    does not exist on disk, generate a topic-aware cover (or fetch remote og:image if
+    `fetch_remote=True`) and update frontmatter. Returns count of updated files.
+    """
+    updated = 0
+    static_root = BASE_DIR / "blog" / "static"
+
+    for lang, post_dir in (("fa", posts_fa_dir), ("en", posts_en_dir)):
+        if not post_dir.exists():
+            continue
+        for md_path in sorted(post_dir.glob("*.md")):
+            text = md_path.read_text(encoding="utf-8")
+            meta = _parse_frontmatter_quick(text)
+            feat = (meta.get("featuredImage") or "").strip()
+            cover_exists = bool(feat) and (static_root / feat.lstrip("/")).exists() and (static_root / feat.lstrip("/")).stat().st_size > 1000
+            if cover_exists:
+                continue
+
+            slug = (meta.get("translationKey") or md_path.stem).strip()
+            if lang == "en" and slug.endswith("-en"):
+                slug = slug[:-3]
+            fmt = (meta.get("post_format") or "").strip()
+            if not fmt:
+                fmt = classify_post_format({"title": meta.get("title", ""), "summary": meta.get("description", "")})
+
+            # Try remote og:image if requested and link exists
+            remote_img_url = ""
+            if fetch_remote and meta.get("link"):
+                try:
+                    from .fetcher import extract_article_image
+                    remote_img_url = extract_article_image(meta["link"])
+                except Exception:
+                    remote_img_url = ""
+
+            if remote_img_url:
+                dl = _download_and_save_source_image(remote_img_url, slug, covers_dir=covers_dir)
+                if dl:
+                    rel_url = dl[0]
+                    new_text = _inject_cover_and_format(text, rel_url, fmt)
+                    md_path.write_text(new_text, encoding="utf-8")
+                    updated += 1
+                    continue
+
+            suffix = "-en" if lang == "en" else ""
+            out_file = covers_dir / f"{slug}{suffix}.jpg"
+            rel_url = f"/images/covers/{slug}{suffix}.jpg"
+            if not out_file.exists() or out_file.stat().st_size <= 1000:
+                generate_branded_cover(
+                    title=meta.get("title") or slug,
+                    tags=meta.get("tags") or [],
+                    out_path=out_file,
+                    post_format=fmt,
+                    lang=lang,
+                    source_name="Knowly Engineering",
+                )
+            if out_file.exists():
+                new_text = _inject_cover_and_format(text, rel_url, fmt)
+                md_path.write_text(new_text, encoding="utf-8")
+                updated += 1
+
+    print(f"[CoverGen] Backfill complete: updated {updated} post(s).")
+    return updated

@@ -12,7 +12,8 @@ from .config import (
     TELEGRAM_SEND_AUDIO,
     TELEGRAM_PROXY,
     SITE_BASE_URL,
-    AUDIO_OUTPUT_DIR
+    AUDIO_OUTPUT_DIR,
+    get_outbound_proxies,
 )
 
 def _get_proxies() -> Optional[Dict[str, str]]:
@@ -50,21 +51,25 @@ def _extract_key_highlights(content_markdown: str, max_items: int = 3) -> List[s
 
 
 def _download_image_bytes(image_url: str, timeout: int = 12) -> Optional[Tuple[bytes, str, str]]:
-    """Download an article image safely so Telegram does not fail on hotlink protection."""
+    """Download an article image safely (via proxy if configured) so Telegram does not fail."""
     if not image_url or not image_url.startswith(("http://", "https://")):
         return None
-    try:
-        resp = requests.get(
-            image_url,
-            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"},
-            timeout=timeout,
-        )
-        ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if resp.status_code == 200 and ctype.startswith("image/") and 2048 <= len(resp.content) <= 10 * 1024 * 1024:
-            ext = "png" if "png" in ctype else ("webp" if "webp" in ctype else "jpg")
-            return resp.content, f"cover.{ext}", ctype
-    except Exception as e:
-        print(f"[Telegram] ⚠️ Could not download article image: {e}")
+    proxies = get_outbound_proxies()
+    attempts = [proxies, None] if proxies else [None]
+    for px in attempts:
+        try:
+            resp = requests.get(
+                image_url,
+                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"},
+                proxies=px,
+                timeout=timeout,
+            )
+            ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if resp.status_code == 200 and ctype.startswith("image/") and 2048 <= len(resp.content) <= 10 * 1024 * 1024:
+                ext = "png" if "png" in ctype else ("webp" if "webp" in ctype else "jpg")
+                return resp.content, f"cover.{ext}", ctype
+        except Exception as e:
+            print(f"[Telegram] ⚠️ Could not download article image: {e}")
     return None
 
 

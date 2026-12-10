@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from pipeline.cover_generator import resolve_post_covers
+from pipeline.cover_generator import backfill_all_covers, resolve_post_covers
+from pipeline.fetcher import _http_get_text
 from pipeline.post_formats import classify_post_format
 from pipeline.publisher import format_hugo_post, publish_post
 from pipeline.telegram_publisher import _build_telegram_caption
@@ -254,6 +255,62 @@ class TestCoversAndBilingualPublisher(unittest.TestCase):
             self.assertIn('post_format = "battle"', en_txt)
             self.assertIn('featuredImage = "/images/covers/test-en.jpg"', en_txt)
             self.assertIn('translationKey = "test-bilingual-post"', en_txt)
+
+    def test_backfill_all_covers_populates_missing_covers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fa_dir = root / "fa"
+            en_dir = root / "en"
+            covers_dir = root / "covers"
+            fa_dir.mkdir()
+            en_dir.mkdir()
+
+            (fa_dir / "old-post.md").write_text(
+                '+++\ntitle = "پست قدیمی بدون کاور"\ndate = 2026-11-01\ntags = ["Kubernetes"]\n+++\nمتن مقاله\n',
+                encoding="utf-8",
+            )
+            (en_dir / "old-post.md").write_text(
+                '+++\ntitle = "Old Post Without Cover"\ndate = 2026-11-01\ntags = ["Kubernetes"]\n+++\nBody text\n',
+                encoding="utf-8",
+            )
+
+            with patch("pipeline.cover_generator.BASE_DIR", root):
+                updated = backfill_all_covers(
+                    fetch_remote=False,
+                    posts_fa_dir=fa_dir,
+                    posts_en_dir=en_dir,
+                    covers_dir=covers_dir,
+                )
+
+            self.assertEqual(updated, 2)
+            self.assertTrue((covers_dir / "old-post.jpg").exists())
+            self.assertTrue((covers_dir / "old-post-en.jpg").exists())
+            self.assertIn('featuredImage = "/images/covers/old-post.jpg"', (fa_dir / "old-post.md").read_text(encoding="utf-8"))
+            self.assertIn('featuredImage = "/images/covers/old-post-en.jpg"', (en_dir / "old-post.md").read_text(encoding="utf-8"))
+
+    def test_fetcher_http_get_text_uses_outbound_proxy_and_falls_back_to_direct(self):
+        seen_proxies = []
+
+        class FakeResp:
+            status_code = 200
+            encoding = "utf-8"
+            text = "<rss>ok</rss>"
+
+        def fake_get(url, headers=None, proxies=None, timeout=12):
+            seen_proxies.append(proxies)
+            if proxies is not None:
+                raise ConnectionError("proxy down")
+            return FakeResp()
+
+        with patch("pipeline.fetcher.get_outbound_proxies", return_value={"http": "socks5h://127.0.0.1:1080", "https": "socks5h://127.0.0.1:1080"}), patch(
+            "pipeline.fetcher.requests.get", side_effect=fake_get
+        ):
+            out = _http_get_text("https://example.com/feed.xml", accept="text/xml")
+
+        self.assertEqual(out, "<rss>ok</rss>")
+        self.assertEqual(len(seen_proxies), 2)
+        self.assertIsNotNone(seen_proxies[0])
+        self.assertIsNone(seen_proxies[1])
 
 
 if __name__ == "__main__":
