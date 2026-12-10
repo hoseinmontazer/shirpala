@@ -1,0 +1,64 @@
+[categories]
+one = "دسته‌بندی"
+other = "دسته‌بندی‌ها"
+
+[tags]
+one = "برچسب"
+other = "برچسب‌ها"
+
+[series]
+one = "مجموعه"
+other = "مجموعه‌ها"
+
+[authors]
+one = "نویسنده"
+other = "نویسندگان"
+
+[posts]
+other = "مقالات و پادکست‌ها"
+
+[reading_time]
+one = "۱ دقیقه مطالعه"
+other = "{{ .Count }} دقیقه مطالعه"
+
+[page_not_found]
+other = "صفحه پیدا نشد"
+
+[page_does_not_exist]
+other = "متأسفانه این صفحه وجود ندارد."
+
+[head_back]
+other = "می‌توانید به <a href=\"{{ . }}\">صفحه اصلی</a> بازگردید."
+
+[licensed_under]
+other = "تحت مجوز"
+
+[powered_by]
+other = "ساخته‌شده با"
+
+[see_also]
+other = "مطالب مرتبط در"
+
+[note]
+other = "نکته"
+
+[tip]
+other = "پیشنهاد"
+
+[example]
+other = "مثال"
+
+[question]
+other = "پرسش"
+
+[info]
+other = "اطلاعات"
+
+[warning]
+other = "هشدار"
+
+[error]
+other = "خطا"
+
+[link_to_heading]
+other = "لینک به این بخش"
