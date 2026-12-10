@@ -1,6 +1,14 @@
 FROM debian:bookworm-slim
 
-RUN apt-get update && apt-get install -y \
+ARG APT_MIRROR=http://mirror-linux.runflare.com
+
+RUN set -eux; \
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
+      if [ -f "$f" ]; then \
+        sed -i "s|http://deb.debian.org|${APT_MIRROR}|g; s|https://deb.debian.org|${APT_MIRROR}|g; s|http://security.debian.org|${APT_MIRROR}|g; s|https://security.debian.org|${APT_MIRROR}|g" "$f"; \
+      fi; \
+    done; \
+    apt-get update && apt-get install -y \
     curl \
     ca-certificates \
     git \
