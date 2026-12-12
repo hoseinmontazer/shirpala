@@ -1228,3 +1228,65 @@ def normalize_for_tigel_tts(text: str) -> str:
     text = re.sub(r"\n+", " ", text)
     text = re.sub(r"\s{2,}", " ", text)
     return text.strip()
+
+
+def normalize_for_latin_g2p(text: str) -> str:
+    """
+    Prepare Persian+English technical text for a speech server that has its own Latin-aware
+    grapheme-to-phoneme front end (voice-pipeline on the Nexus gateway, TTS_KEEP_LATIN=true).
+
+    Unlike `normalize_for_tigel_tts`, English technical terms, product names and acronyms are
+    kept in Latin script: the server reads «ClickHouse» or «consistency» better than any Persian
+    respelling we could produce here. Everything else is identical: markup/URL stripping, the
+    «نود» -> «گره» disambiguation, digits -> spoken Persian, punctuation cleanup.
+    """
+    if not text:
+        return ""
+
+    text = strip_foreign_script_glitches(text)
+
+    # 1. Strip code blocks, markdown links, URLs, HTML, and symbols (same as the Tigel path)
+    text = re.sub(r"```[\s\S]*?```", "", text)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
+    text = re.sub(
+        r"(?:https?://)?(?:www\.)?blog\.knowly\.ir\b",
+        " وب‌سایت بلاگ نولی ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"\b(?:[\w-]+\.)+(?:com|org|net|io|ir|dev)/\S*", " ", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = strip_english_parentheticals(text)
+    # '_' is turned into a space on purpose (unlike the Tigel path, which keeps it for its tech map):
+    # the speech server reads «pg stat activity» as English words, but cannot split «pg_stat_activity».
+    text = re.sub(r"[#*_\(\)\[\]\{\}<>\"']", " ", text)
+
+    text = _replace_fa_stem(text, "اپیزود", "ایپیسود")
+    text = re.sub(r"کالبد[\u200c ]?شکافی", "کالبد\u200cشکافی", text)
+
+    # 2. Numbers, versions and units to spoken words; Latin terms are left alone.
+    text = normalize_numbers_versions_and_units(text)
+
+    # 3. Harakat are not needed by the server's front end; unify Arabic letter forms.
+    text = re.sub(r"[\u064b-\u065f\u0670]", "", text)
+    text = text.replace("ك", "ک").replace("ي", "ی")
+
+    # 4. Cluster-node «نود» -> «گره» while protecting the number ninety
+    text, ninety_slots = _protect_ninety_number(text)
+    text = _replace_fa_stem(text, "نود", "گره")
+    text = _restore_ninety_number(text, ninety_slots)
+
+    # 5. Remaining digits to spoken Persian words
+    text = normalize_digits_for_speech(text)
+
+    # 6. Clean punctuation & whitespace
+    text = re.sub(r"[:؛–—]", "،", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\s*([،!?؟])\s*", r"\1 ", text)
+    text = re.sub(r"(?<!\d)\s*\.\s*(?!\d)", ". ", text)
+    text = re.sub(r"([،!?؟])\s*\1+", r"\1", text)
+    text = re.sub(r"\n+", " ", text)
+    text = re.sub(r"\s{2,}", " ", text)
+    return text.strip()

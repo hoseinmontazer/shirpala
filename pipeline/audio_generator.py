@@ -32,6 +32,7 @@ from .config import (
 from . import tts_quality
 from .text_normalizer import (
     EN_SPEAK_MARKER_RE,
+    normalize_for_latin_g2p,
     normalize_for_tigel_tts,
     normalize_mixed_persian_english_text,
     split_hybrid_speech_segments,
@@ -44,7 +45,12 @@ def clean_persian_tts_script(text: str) -> str:
 
 
 def clean_persian_tts_for_tigel(text: str) -> str:
-    """Prepare Persian+English text for Tigel (/api/speak) without Piper-only harakat."""
+    """Prepare Persian+English text for Tigel (/api/speak) without Piper-only harakat.
+
+    With TTS_KEEP_LATIN=true on the Nexus route (voice-pipeline has its own Latin-aware G2P),
+    English terms stay in Latin script instead of being respelled in Persian letters."""
+    if _keep_latin():
+        return normalize_for_latin_g2p(text)
     return normalize_for_tigel_tts(text)
 
 
@@ -117,6 +123,28 @@ def clean_english_tts_script(text: str) -> str:
     return text.strip()
 
 
+def _tigel_family(provider: Optional[str] = None) -> bool:
+    """True when the narration goes through Tigel's TTS model: the Tigel API (provider "tigel") or
+    the same model served by the Nexus gateway (provider "nexus" with a tigel-* TTS_MODEL).
+    Both want Tigel-style text, voice rotation, 2-host dialogue and the quality loop."""
+    p = (provider or os.getenv("TTS_PROVIDER", TTS_PROVIDER)).lower()
+    return p == "tigel" or (p == "nexus" and _nexus_is_tigel_model())
+
+
+def _nexus_is_tigel_model() -> bool:
+    return "tigel" in os.getenv("TTS_MODEL", TTS_MODEL).lower()
+
+
+def _keep_latin() -> bool:
+    """True when English terms should reach the speech server in Latin script (opt-in).
+
+    Only for the Nexus route with a tigel-* model (voice-pipeline, which has its own Latin-aware
+    G2P). The Tigel /api/speak route keeps the Persian-respelling cleaner. Default: off."""
+    if os.getenv("TTS_KEEP_LATIN", "false").strip().lower() not in ("1", "true", "yes"):
+        return False
+    return os.getenv("TTS_PROVIDER", TTS_PROVIDER).lower() == "nexus" and _nexus_is_tigel_model()
+
+
 def prepare_audio_script(
     post_data: Dict[str, Any],
     lang: str = "fa",
@@ -128,7 +156,7 @@ def prepare_audio_script(
     the article body into a rich spoken technical narrative.
     """
     active_provider = (provider or os.getenv("TTS_PROVIDER", TTS_PROVIDER)).lower()
-    fa_cleaner = clean_persian_tts_for_tigel if active_provider == "tigel" else clean_persian_tts_script
+    fa_cleaner = clean_persian_tts_for_tigel if _tigel_family(active_provider) else clean_persian_tts_script
 
     script_candidate = post_data.get("audio_script", "").strip()
     if script_candidate and len(script_candidate) > 120:
@@ -641,7 +669,14 @@ def _call_tigel_single_chunk(
     voice: str,
     timeout: int = 45,
 ) -> Optional[bytes]:
-    """Call Tigel POST /api/speak for a single text chunk."""
+    """One speech chunk with the Tigel model: Tigel POST /api/speak, or the Nexus gateway when
+    TTS_PROVIDER=nexus (same model, same voices, WAV out)."""
+    if os.getenv("TTS_PROVIDER", TTS_PROVIDER).lower() == "nexus" and _nexus_is_tigel_model():
+        if not NEXUSLLM_API_KEY:
+            return None
+        return _call_nexus_single_chunk(
+            chunk, os.getenv("TTS_MODEL", TTS_MODEL), voice, timeout=timeout
+        )
     base_url = os.getenv("TIGEL_TTS_URL", TIGEL_TTS_URL).rstrip("/")
     api_key = os.getenv("TIGEL_TTS_API_KEY", TIGEL_TTS_API_KEY).strip()
     if not base_url or not api_key:
@@ -685,16 +720,21 @@ def _call_tigel_single_chunk(
 
 def _synthesize_tigel_tts(script: str, voice: Optional[str] = None) -> Optional[bytes]:
     """Synthesize Persian speech via Tigel /api/speak using a randomly chosen voice."""
+    via_nexus = os.getenv("TTS_PROVIDER", TTS_PROVIDER).lower() == "nexus"
     api_key = os.getenv("TIGEL_TTS_API_KEY", TIGEL_TTS_API_KEY).strip()
-    if not api_key:
+    if not via_nexus and not api_key:
         print("[AudioTTS] TIGEL_TTS_API_KEY is not set; skipping Tigel TTS.")
         return None
 
     chosen_voice = voice or pick_tigel_voice()
     chunks = _split_into_chunks(script, max_chunk_chars=360)
-    print(f"[AudioTTS] Processing {len(chunks)} speech chunk(s) via Tigel /api/speak (voice={chosen_voice})...")
+    print(f"[AudioTTS] Processing {len(chunks)} speech chunk(s) via {'Nexus' if via_nexus else 'Tigel /api/speak'} (voice={chosen_voice})...")
 
-    quality_loop = tts_quality.is_enabled()
+    # The quality loop compares the text we sent with what Whisper heard, and its Qwen rewrite
+    # respells words phonetically. Both would flag/undo Latin terms, so it is skipped in Latin mode.
+    quality_loop = tts_quality.is_enabled() and not _keep_latin()
+    if tts_quality.is_enabled() and _keep_latin():
+        print("[AudioTTS] TTS_KEEP_LATIN on: quality loop skipped (Latin terms are not respelled).")
     if quality_loop:
         print("[AudioTTS] TTS_QUALITY_LOOP on: Qwen phonetic rewrite + Whisper verification per chunk.")
         tts_quality.reset_stats()
@@ -801,7 +841,7 @@ def generate_post_audio(
                 print(f"[AudioTTS] FA Studio Audio generated: {audio_file.name} ({size_kb} KB)")
                 return f"/audio/posts/{slug}-fa.mp3"
 
-        if preferred_provider == "tigel":
+        if _tigel_family(preferred_provider):
             dialogue_turns = parse_dialogue_turns(post_data.get("audio_script", ""))
             if dialogue_turns:
                 voice_pair = pick_tigel_dialogue_pair()
@@ -829,7 +869,7 @@ def generate_post_audio(
                         return f"/audio/posts/{slug}-fa.mp3"
             print("[AudioTTS] Tigel /api/speak failed; falling back to hybrid piper / Nexus...")
             # Re-prepare script with Piper-optimized normalizer for fallback engines
-            script = prepare_audio_script(post_data, lang=lang, provider="nexus")
+            script = prepare_audio_script(post_data, lang=lang, provider="piper")
             has_en_loanwords = _script_has_en_segments(script)
             flat_script = _flatten_en_speak_markers(script) if has_en_loanwords else script
 

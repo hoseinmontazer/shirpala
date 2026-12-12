@@ -52,6 +52,7 @@ services:
       - TTS_VOICE=${TTS_VOICE:-default}
       - TTS_VOICE_PIPER=${TTS_VOICE_PIPER:-fa_IR-amir-medium}
       - WHISPER_MODEL=${WHISPER_MODEL:-tigel-whisper-fa-v1}
+      - TTS_KEEP_LATIN=${TTS_KEEP_LATIN:-false}
       - TTS_QUALITY_LOOP=${TTS_QUALITY_LOOP:-true}
       - SCHEDULE_TIME=${SCHEDULE_TIME:-07:00}
       - SCHEDULE_TIMES=${SCHEDULE_TIMES:-}

@@ -128,6 +128,38 @@ def _is_valid_english_block(en_block: Any, fa_block: Optional[Dict[str, Any]] = 
     return len(ascii_words) >= 55
 
 
+# TTS_KEEP_LATIN=true (Nexus route, voice-pipeline has its own Latin-aware G2P): the Persian audio
+# script keeps English technical terms in Latin script instead of respelling them in Persian letters.
+# Each pair is (text in PROMPT_TEMPLATE, replacement); with the flag off the template is untouched.
+_KEEP_LATIN_PROMPT_EDITS = (
+    (
+        "NEVER use raw English letters in `fa.audio_script` — phonetically transliterate technical terms («کوبرنتیز»، «داکر»، «لینوکس»، «اس‌آر‌ای»، «ای‌بی‌پی‌اف»، «سی‌پی‌یو»، «رم»).",
+        'Write English technical terms, product names and acronyms in `fa.audio_script` in their ORIGINAL LATIN spelling (e.g. "Kubernetes", "StatefulSet", "eBPF", "ClickHouse", "PostgreSQL", "SRE", "p99"). The speech engine reads Latin terms correctly. NEVER respell an English word with Persian letters (no «کانسایستانسی», «راگایان», «اوانتاال»): write "consistency", "revenue", "eventual". Only widely used loanwords with a standard Persian spelling stay Persian («پاد»، «کرنل»، «لینوکس»، «رم»، «هوش مصنوعی»).',
+    ),
+    ("بدون هیچ حرف انگلیسی و بدون مارک‌داون", "با اصطلاحات فنی انگلیسی به خط لاتین و بدون مارک‌داون"),
+)
+
+
+def _keep_latin_enabled() -> bool:
+    import os
+
+    return os.getenv("TTS_KEEP_LATIN", "false").strip().lower() in ("1", "true", "yes")
+
+
+def build_prompt_template() -> str:
+    """FA_PROMPT_TEMPLATE, adjusted for Latin-preserving TTS when TTS_KEEP_LATIN is on."""
+    template = FA_PROMPT_TEMPLATE
+    if not _keep_latin_enabled():
+        return template
+    for old, new in _KEEP_LATIN_PROMPT_EDITS:
+        if old not in template:
+            print(f"[Translator] TTS_KEEP_LATIN: prompt text not found, edit skipped: {old[:50]}...")
+            continue
+        # PROMPT_TEMPLATE goes through str.format(); keep braces in replacements literal.
+        template = template.replace(old, new.replace("{", "{{").replace("}", "}}"))
+    return template
+
+
 def extract_json_object(raw_text: str) -> Optional[Dict[str, Any]]:
     """Robust JSON extraction from LLM response."""
     if not raw_text:
@@ -489,7 +521,7 @@ def translate_article(article: Dict[str, Any], post_format: Optional[str] = None
     fmt_meta = POST_FORMATS[post_format]
     print(f"[Translator] Selected post format: {post_format} ({fmt_meta['en_label']})")
 
-    fa_prompt = FA_PROMPT_TEMPLATE.format(
+    fa_prompt = build_prompt_template().format(
         format_label=fmt_meta["fa_label"],
         post_format=post_format,
         fa_structure=fmt_meta["fa_structure"],

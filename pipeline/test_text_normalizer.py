@@ -7,6 +7,8 @@ from pipeline.text_normalizer import (
     KNOWLY_SPOKEN,
     PODCAST_SPOKEN,
     PODCASTS_SPOKEN,
+    normalize_for_latin_g2p,
+    normalize_for_tigel_tts,
     normalize_mixed_persian_english_text,
     split_hybrid_speech_segments,
 )
@@ -172,3 +174,18 @@ def test_kalbod_shekafi_gets_zwnj_and_keeps_its_letters_for_tigels_damma_rule():
         assert normalize_for_tigel_tts(src).startswith("کالبد\u200cشکافی"), src
     # plain «کالبد» is untouched so the kalbod-persian rule still matches it
     assert normalize_for_tigel_tts("کالبد معماری").startswith("کالبد معماری")
+
+
+def test_latin_g2p_mode_keeps_english_terms_but_still_speaks_numbers():
+    out = normalize_for_latin_g2p("روی ClickHouse با eventual consistency و 340ms، p99 روی 50 نود و GROUP BY")
+    for term in ("ClickHouse", "eventual consistency", "GROUP BY"):
+        assert term in out
+    assert "سیصد و چهل میلی‌ثانیه" in out
+    assert "پنجاه گره" in out  # cluster node -> «گره», number ninety is protected
+    assert "پی نود و نه" in out
+
+
+def test_tigel_mode_still_respells_latin_terms():
+    # The default (Tigel /api/speak) cleaner must be unchanged by the Latin mode.
+    out = normalize_for_tigel_tts("روی ClickHouse اجرا کردیم")
+    assert "ClickHouse" not in out and not re.search(r"[A-Za-z]", out)
