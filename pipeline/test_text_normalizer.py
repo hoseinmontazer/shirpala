@@ -189,3 +189,18 @@ def test_tigel_mode_still_respells_latin_terms():
     # The default (Tigel /api/speak) cleaner must be unchanged by the Latin mode.
     out = normalize_for_tigel_tts("روی ClickHouse اجرا کردیم")
     assert "ClickHouse" not in out and not re.search(r"[A-Za-z]", out)
+
+
+def test_latin_g2p_preserves_x509_bigo_versions_and_tech_terms():
+    out = normalize_for_latin_g2p(
+        "کوبرنتیز نسخه ۱.۳۷ با گواهی X.509، نسخه v1alpha2، Derived Attributes، "
+        "DrainInProgress و RedisSearch هزینه را از O(n^2) به O(1) رساند."
+    )
+    assert "نسخه یک ممیز سی و هفت" in out
+    assert "X پانصد و نه" in out
+    assert "وی یک آلفا دو" in out
+    assert "Derived Attributes" in out
+    assert "DrainInProgress" in out
+    assert "RedisSearch" in out
+    assert "O n squared" in out
+    assert "O یک" in out

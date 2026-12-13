@@ -499,6 +499,13 @@ def strip_english_parentheticals(text: str) -> str:
     """
     def _paren_repl(m: re.Match) -> str:
         inner = m.group(1).strip()
+        # Preserve big-O / complexity notation like O(n^2), O(1), O(n log n)
+        if m.start() > 0 and text[m.start() - 1] in ("O", "o") and (
+            m.start() == 1 or not text[m.start() - 2].isalnum()
+        ):
+            return m.group(0)
+        if re.fullmatch(r"(?:n\^?\d*|n²|1|log\s*n|n\s*log\s*n)", inner, re.I):
+            return m.group(0)
         latin = len(re.findall(r"[A-Za-z]", inner))
         arabic = len(re.findall(r"[\u0600-\u06FF]", inner))
         if latin > 0 and latin >= arabic:
@@ -559,6 +566,17 @@ def normalize_digits_for_speech(text: str) -> str:
 
 def normalize_numbers_versions_and_units(text: str) -> str:
     """Normalize versions, percentiles, percentages, and metrics to Persian words."""
+    # Unify Persian/Arabic digits first so version/unit regexes handle ۱.۳۷, v۱.۳۷, etc.
+    text = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+
+    # Kubernetes API versions: v1alpha2 -> وی 1 آلفا 2, v1beta1 -> وی 1 بتا 1
+    text = re.sub(
+        r'\bv(\d+)(alpha|beta)(\d+)\b',
+        lambda m: f" وی {m.group(1)} {'آلفا' if m.group(2).lower() == 'alpha' else 'بتا'} {m.group(3)} ",
+        text,
+        flags=re.IGNORECASE,
+    )
+
     # Leading space in replacements prevents gluing onto the previous Persian word
     # e.g. «محدودیت‌های v1» must become «محدودیت‌های ورژن 1», never «محدودیت‌هایورژن 1».
     text = re.sub(
@@ -1177,6 +1195,15 @@ def normalize_for_tigel_tts(text: str) -> str:
     # the letters here, that would bypass the rule. Display text is untouched.
     text = re.sub(r"کالبد[\u200c ]?شکافی", "کالبد\u200cشکافی", text)
 
+    # X.509 certificates -> Persian spoken form for Tigel/Piper
+    text = re.sub(r"(?i)\bX\.509\b", "ایکس 509", text)
+    # Big-O notation
+    text = re.sub(r"\bO\s*\(\s*n\s*(?:\^\s*2|²)\s*\)", "او ان به توان دو", text)
+    text = re.sub(r"\bO\s*\(\s*n\s+log\s+n\s*\)", "او ان لاگ ان", text)
+    text = re.sub(r"\bO\s*\(\s*log\s+n\s*\)", "او لاگ ان", text)
+    text = re.sub(r"\bO\s*\(\s*1\s*\)", "او یک", text)
+    text = re.sub(r"\bO\s*\(\s*n\s*\)", "او ان", text)
+
     # 2. Replace explicit Tigel English->Persian tech map first
     # NOTE: \b does NOT work around '_' (underscore is a word char), so identifiers like
     # pg_stat_activity would split into 'pg stat activity'. Use lookarounds + word-boundary at the end.
@@ -1259,6 +1286,13 @@ def normalize_for_latin_g2p(text: str) -> str:
     text = re.sub(r"\b(?:[\w-]+\.)+(?:com|org|net|io|ir|dev)/\S*", " ", text)
     text = re.sub(r"<[^>]+>", "", text)
     text = strip_english_parentheticals(text)
+    # Convert X.509 and Big-O complexity notation before stripping '()' and symbols
+    text = re.sub(r"(?i)\bX\.509\b", "X 509", text)
+    text = re.sub(r"\bO\s*\(\s*n\s*(?:\^\s*2|²)\s*\)", "O n squared", text)
+    text = re.sub(r"\bO\s*\(\s*n\s+log\s+n\s*\)", "O n log n", text)
+    text = re.sub(r"\bO\s*\(\s*log\s+n\s*\)", "O log n", text)
+    text = re.sub(r"\bO\s*\(\s*1\s*\)", "O 1", text)
+    text = re.sub(r"\bO\s*\(\s*n\s*\)", "O n", text)
     # '_' is turned into a space on purpose (unlike the Tigel path, which keeps it for its tech map):
     # the speech server reads «pg stat activity» as English words, but cannot split «pg_stat_activity».
     text = re.sub(r"[#*_\(\)\[\]\{\}<>\"']", " ", text)
