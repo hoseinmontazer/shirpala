@@ -1172,6 +1172,11 @@ _TIGEL_EN_TO_FA = {
     "benchmarks": "بنچمارک‌ها",
     "benchmark": "بنچمارک",
     "incident": "اینسیدنت",
+    "etcd": "ای‌تی‌سی‌دی",
+    "coderabbit": "کد ربیت",
+    "sre": "اس آر ای",
+    "prs": "پی آر ها",
+    "pr": "پی آر",
 }
 
 
@@ -1239,6 +1244,7 @@ def normalize_for_tigel_tts(text: str) -> str:
     # «اپیزود» is read unstably by Tigel (اپیزود / آپیزود / اوپیزود across runs and voices).
     # Chosen by ear on both voices: «ایپیسود» is the closest stable reading. Display text is untouched.
     text = _replace_fa_stem(text, "اپیزود", "ایپیسود")
+    text = text.replace("خدانگیز", "خدانگهدار").replace("ات‌کد", "ای‌تی‌سی‌دی").replace("کدربیت", "کد ربیت")
 
     # «کالبدشکافی» is unstable as one word or with a space. Chosen by ear (razieh): with ZWNJ
     # «کالبد‌شکافی» — Tigel's own `kalbod-persian` rule then adds the damma (کالبُد). Do NOT respell
@@ -1350,6 +1356,7 @@ def normalize_for_latin_g2p(text: str) -> str:
     text = re.sub(r"[#*_\(\)\[\]\{\}<>\"']", " ", text)
 
     text = _replace_fa_stem(text, "اپیزود", "ایپیسود")
+    text = text.replace("خدانگیز", "خدانگهدار").replace("ات‌کد", "ای‌تی‌سی‌دی").replace("کدربیت", "کد ربیت")
     text = re.sub(r"کالبد[\u200c ]?شکافی", "کالبد\u200cشکافی", text)
 
     # 2. Numbers, versions and units to spoken words; Latin terms are left alone.
