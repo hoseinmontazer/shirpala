@@ -1122,6 +1122,56 @@ _TIGEL_EN_TO_FA = {
     "lock timeout": "لاک تایم‌اوت",
     "acquire": "اکوایر",
     "acquisition": "اکویژیشن",
+    # Dec 14 voice-s audit: prevent approx_english_to_persian_phonetics gibberish
+    "debugging": "دیباگینگ",
+    "debug": "دیباگ",
+    "serialization": "سریالایزیشن",
+    "deserialization": "دی‌سریالایزیشن",
+    "serialize": "سریالایز",
+    "deserialize": "دی‌سریالایز",
+    "protobuf": "پروتوباف",
+    "roaming": "رومینگ",
+    "handshakes": "هندشیک‌ها",
+    "handshake": "هندشیک",
+    "mesh overlay": "مِش اورلی",
+    "overlay": "اورلی",
+    "overlays": "اورلی‌ها",
+    "mesh": "مِش",
+    "payloads": "پِیلودها",
+    "payload": "پِیلود",
+    "timeouts": "تایم‌اوت‌ها",
+    "timeout": "تایم‌اوت",
+    "conntrack": "کانترک",
+    "netfilter": "نت‌فیلتر",
+    "grpcurl": "جی‌آرپی‌سی‌کِرل",
+    "curl": "کِرل",
+    "tailscale": "تیل‌اسکیل",
+    "wireguard": "وایرگارد",
+    "openvpn": "اوپن‌وی‌پی‌ان",
+    "graphql": "گراف‌کیوال",
+    "grpc": "جی‌آرپی‌سی",
+    "rest": "رست",
+    "userspace": "یوزراسپیس",
+    "user-space": "یوزراسپیس",
+    "kernelspace": "کرنل‌اسپیس",
+    "kernel-space": "کرنل‌اسپیس",
+    "throttling": "تراتلینگ",
+    "stampede": "استمپید",
+    "valkey": "ولکی",
+    "dragonfly": "دراگون‌فلای",
+    "pgbouncer": "پی‌جی‌بونسر",
+    "karpenter": "کارپنتر",
+    "kueue": "کیو",
+    "headlamp": "هدلمپ",
+    "runtime": "رانتایم",
+    "controller": "کنترلر",
+    "pooling": "پولینگ",
+    "sessions": "سشن‌ها",
+    "session": "سشن",
+    "pitfalls": "پیت‌فال‌ها",
+    "benchmarks": "بنچمارک‌ها",
+    "benchmark": "بنچمارک",
+    "incident": "اینسیدنت",
 }
 
 
@@ -1224,11 +1274,13 @@ def normalize_for_tigel_tts(text: str) -> str:
 
     # 5. Convert any leftover Latin words/acronyms to clean Persian phonetics (no raw English)
     remaining_en = list(set(re.findall(r"\b[a-zA-Z][a-zA-Z0-9+/\-]{1,}\b", text)))
+    non_acronyms = [w for w in remaining_en if not (w.isupper() and 2 <= len(w) <= 6)]
+    llm_mapped = _transliterate_unmapped_english_with_llm(non_acronyms) if non_acronyms else {}
     for w in remaining_en:
         if w.isupper() and 2 <= len(w) <= 6:
             repl = phonetize_acronym(w)
         else:
-            repl = approx_english_to_persian_phonetics(w)
+            repl = llm_mapped.get(w.lower()) or approx_english_to_persian_phonetics(w)
         repl = re.sub(r"[\u064b-\u065f\u0670]", "", repl or "")
         if repl:
             text = re.sub(rf"\b{re.escape(w)}\b", repl, text)

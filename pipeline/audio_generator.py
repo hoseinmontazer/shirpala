@@ -526,7 +526,7 @@ def _audio_bytes_to_wav(raw: bytes) -> Optional[bytes]:
             tmp_in.write(raw)
             in_path = tmp_in.name
         out_path = in_path + ".wav"
-        cmd = [ffmpeg_bin, "-y", "-i", in_path, "-acodec", "pcm_s16le", "-ar", "22050", out_path]
+        cmd = [ffmpeg_bin, "-y", "-i", in_path, "-acodec", "pcm_s16le", "-ar", "24000", out_path]
         res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         if res.returncode != 0 or not os.path.exists(out_path):
             return None
@@ -622,7 +622,7 @@ def pick_tigel_dialogue_pair(voices: Optional[List[str]] = None) -> Tuple[str, s
     return (chosen[0], chosen[1])
 
 
-def _make_silence_wav(duration_ms: int = 240, framerate: int = 22050) -> bytes:
+def _make_silence_wav(duration_ms: int = 240, framerate: int = 24000) -> bytes:
     """Generate a short PCM silence WAV buffer between dialogue speaker turns."""
     n_frames = max(1, int(framerate * duration_ms / 1000))
     buf = io.BytesIO()
