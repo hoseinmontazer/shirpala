@@ -915,7 +915,7 @@ def generate_post_audio(
 
         for model in _nexus_model_chain():
             voice = _nexus_voice_for_model(model, lang="en")
-            audio_bytes = _call_nexus_single_chunk(script[:500], model=model, voice=voice)
+            audio_bytes = _call_nexus_tts_chunked(script, model=model, voice=voice)
             if not audio_bytes:
                 continue
             success = _convert_to_mp3(audio_bytes, audio_file)
